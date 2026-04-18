@@ -7304,6 +7304,117 @@ async def createdod(
 
 
 # ---------------------------------------------------------------------------
+# /shoplist — ArcSellingServer price list with wiki images
+# ---------------------------------------------------------------------------
+
+# Weapons: (display_name, price_gbp, price_usd, wiki_image_url, color_rgb)
+_SHOP_WEAPONS = [
+    # Legendary — £1.50 / $2
+    ("Dolabra",        "£1.50", "$2",    "https://arcraiders.wiki/w/images/0/07/Dolabra-Level1.png",    (255, 165,   0)),
+    ("Jupiter",        "£1.50", "$2",    "https://arcraiders.wiki/w/images/6/68/Jupiter.png",            (255, 165,   0)),
+    ("Equalizer",      "£1.50", "$2",    "https://arcraiders.wiki/w/images/9/96/Equalizer.png",          (255, 165,   0)),
+    ("Aphelion",       "£1.50", "$2",    "https://arcraiders.wiki/w/images/8/88/Aphelion.png",           (255, 165,   0)),
+    # Epic — £1 / $1.50
+    ("Canto IV",       "£1",    "$1.50", "https://arcraiders.wiki/w/images/8/83/Canto-Level1.png",       (138,  43, 226)),
+    ("Renegade IV",    "£1",    "$1.50", "https://arcraiders.wiki/w/images/b/b5/Renegade-Level1.png",    (138,  43, 226)),
+    ("Anvil IV",       "£1",    "$1.50", "https://arcraiders.wiki/w/images/0/00/Anvil-Level1.png",       (138,  43, 226)),
+    ("Osprey IV",      "£1",    "$1.50", "https://arcraiders.wiki/w/images/a/ae/Osprey-Level1.png",      (138,  43, 226)),
+    ("Tempest IV",     "£1",    "$1.50", "https://arcraiders.wiki/w/images/c/c9/Tempest-Level1.png",     (138,  43, 226)),
+    ("Bobcat IV",      "£1",    "$1.50", "https://arcraiders.wiki/w/images/3/36/Bobcat-Level1.png",      (138,  43, 226)),
+    ("IL Toro IV",     "£1",    "$1.50", "https://arcraiders.wiki/w/images/5/50/Il_Toro-Level1.png",     (138,  43, 226)),
+    ("Hullcracker IV", "£1",    "$1.50", "https://arcraiders.wiki/w/images/b/ba/Hullcracker-Level1.png", (138,  43, 226)),
+    ("Vulcano IV",     "£1",    "$1.50", "https://arcraiders.wiki/w/images/d/da/Vulcano-Level1.png",     (138,  43, 226)),
+    ("Betinna IV",     "£1",    "$1.50", "https://arcraiders.wiki/w/images/a/ac/Bettina.png",            (138,  43, 226)),
+    ("Burletta IV",    "£1",    "$1.50", "https://arcraiders.wiki/w/images/d/d4/Burletta-Level1.png",    (138,  43, 226)),
+    ("Torrente IV",    "£1",    "$1.50", "https://arcraiders.wiki/w/images/1/1e/Torrente-Level1.png",    (138,  43, 226)),
+    ("Venator IV",     "£1",    "$1.50", "https://arcraiders.wiki/w/images/b/b4/Venator-Level1.png",     (138,  43, 226)),
+]
+
+# Keys: (display_name, price_gbp, price_usd, color_rgb)
+_SHOP_KEYS = [
+    ("🟣 All Purple Keys", "£1",   "$1.50", (138,  43, 226)),
+    ("🔵 All Blue Keys",   "75p",  "$1",    ( 30, 144, 255)),
+    ("🟢 All Green Keys",  "50p",  "$0.75", ( 50, 205,  50)),
+]
+
+# Augments mk3: (display_name, price_gbp, price_usd, wiki_image_url)
+_SHOP_AUGMENTS = [
+    ("Survivor Mk3",   "50p", "$1", "https://arcraiders.wiki/w/images/7/74/Looting_Mk._3_%28Survivor%29.png"),
+    ("Cautious Mk3",   "50p", "$1", "https://arcraiders.wiki/w/images/6/68/Looting_Mk._3_%28Cautious%29.png"),
+    ("Safekeeper Mk3", "50p", "$1", "https://arcraiders.wiki/w/images/c/c6/Looting_Mk._3_%28Safekeeper%29.png"),
+    ("Flanking Mk3",   "50p", "$1", "https://arcraiders.wiki/w/images/7/73/Combat_Mk._3_%28Flanking%29.png"),
+    ("Aggressive Mk3", "50p", "$1", "https://arcraiders.wiki/w/images/a/a4/Combat_Mk._3_%28Aggressive%29.png"),
+    ("Revival Mk3",    "50p", "$1", "https://arcraiders.wiki/w/images/e/e0/Tactical_Mk._3_%28Revival%29.png"),
+    ("Healing Mk3",    "50p", "$1", "https://arcraiders.wiki/w/images/1/12/Tactical_Mk._3_%28Healing%29.png"),
+    ("Defensive Mk3",  "50p", "$1", "https://arcraiders.wiki/w/images/a/a9/Tactical_Mk._3_%28Defensive%29.png"),
+]
+
+
+@tree.command(name="shoplist", description="Display the full ArcSellingServer price list")
+@app_commands.guilds(discord.Object(id=1487218537796731103))
+async def cmd_shoplist(interaction: discord.Interaction) -> None:
+    await interaction.response.defer()
+
+    # Header embed
+    header = discord.Embed(
+        title="🛒 ArcSellingServer Price List",
+        description=(
+            "Everything ArcRaiders related, all in one place.\n"
+            "Make a ticket in <#1488953233392144605> to purchase.\n\n"
+            "💰 **Prices listed in £ GBP / $ USD**"
+        ),
+        color=discord.Color.from_rgb(43, 45, 49),
+    )
+    header.set_image(url="https://arcraiders.wiki/w/images/f/f3/ARCRaiders_Wiki_Banner.png")
+    await interaction.followup.send(embed=header)
+
+    # --- Weapons section ---
+    # Build one embed per weapon (thumbnail = wiki image)
+    weapon_embeds: list[discord.Embed] = []
+    for name, gbp, usd, img_url, rgb in _SHOP_WEAPONS:
+        e = discord.Embed(
+            title=name,
+            description=f"**{gbp}** / **{usd}**",
+            color=discord.Color.from_rgb(*rgb),
+        )
+        e.set_thumbnail(url=img_url)
+        weapon_embeds.append(e)
+
+    # Discord allows max 10 embeds per message — send weapons in batches with a section header
+    section_weapons = discord.Embed(title="⚔️  Weapons", color=discord.Color.from_rgb(60, 60, 60))
+    # First batch: section header + up to 9 weapon embeds
+    first_batch = [section_weapons] + weapon_embeds[:9]
+    await interaction.followup.send(embeds=first_batch)
+    # Remaining weapons (if any)
+    for i in range(9, len(weapon_embeds), 10):
+        await interaction.followup.send(embeds=weapon_embeds[i:i + 10])
+
+    # --- Keys section ---
+    key_lines = "\n".join(f"{n} — **{gbp}** / **{usd}**" for n, gbp, usd, _ in _SHOP_KEYS)
+    keys_embed = discord.Embed(
+        title="🔑  Keys",
+        description=key_lines,
+        color=discord.Color.from_rgb(138, 43, 226),
+    )
+    keys_embed.set_thumbnail(url="https://arcraiders.wiki/w/images/4/49/Icon_Key.png")
+    await interaction.followup.send(embed=keys_embed)
+
+    # --- Augments section ---
+    aug_embeds: list[discord.Embed] = []
+    for name, gbp, usd, img_url in _SHOP_AUGMENTS:
+        e = discord.Embed(
+            title=name,
+            description=f"**{gbp}** / **{usd}**",
+            color=discord.Color.from_rgb(138, 43, 226),
+        )
+        e.set_thumbnail(url=img_url)
+        aug_embeds.append(e)
+
+    section_aug = discord.Embed(title="🧰  Augments (Mk3)", color=discord.Color.from_rgb(60, 60, 60))
+    await interaction.followup.send(embeds=[section_aug] + aug_embeds)
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
