@@ -5157,61 +5157,90 @@ async def on_member_remove(member: discord.Member) -> None:
             pass
 
 
-WELCOME_CHANNEL_IDS: dict[int, int] = {
-    1476769778948509861: 1481284678999605259,
+# Per-guild welcome config: guild_id -> {channel_id, title, description, image_filename, color}
+WELCOME_CONFIGS: dict[int, dict] = {
+    # Richie's Syndicate (second server)
+    1476769778948509861: {
+        "channel_id": 1481284678999605259,
+        "title": "Welcome Too Richie's Syndicate",
+        "image": "arc_raiders.jpg",
+        "color": discord.Color.from_rgb(43, 45, 49),
+        "channel_links": True,  # show rules/announce/general/trading/giveaway links
+    },
+    # ArcSellingServer
+    1487218537796731103: {
+        "channel_id": 1487218538245656687,
+        "title": "Welcome Too ArcSellingServer",
+        "description": (
+            "Here at ArcSellingServer We do everything ArcRaiders related "
+            "Make a ticket in this sever <#1488953233392144605> too purchase"
+        ),
+        "image": "arc_selling_server.png",
+        "color": discord.Color.from_rgb(43, 45, 49),
+        "channel_links": False,
+    },
 }
+
+# Default welcome channel for any guild not in WELCOME_CONFIGS
+_DEFAULT_WELCOME_CHANNEL = 1481284678999605259
+
 
 async def _send_welcome(member: discord.Member) -> None:
     """Send a welcome embed to the welcome channel when a member joins."""
     guild = member.guild
+    config = WELCOME_CONFIGS.get(guild.id)
 
-    # Determine welcome channel — per-guild override first, then fallback to default ID
-    welcome_channel_id = WELCOME_CHANNEL_IDS.get(guild.id, 1481284678999605259)
+    welcome_channel_id = config["channel_id"] if config else _DEFAULT_WELCOME_CHANNEL
     welcome_channel = guild.get_channel(welcome_channel_id)
     if not isinstance(welcome_channel, discord.TextChannel):
         print(f"[Welcome] Could not find welcome channel {welcome_channel_id} in guild {guild.id}")
         return
 
-    def _find_ch(keywords: list[str]) -> discord.TextChannel | None:
-        for ch in guild.text_channels:
-            for kw in keywords:
-                if kw in ch.name.lower():
-                    return ch
-        return None
+    # Build description
+    if config and not config.get("channel_links", True):
+        # Custom fixed description, no channel links
+        desc = config.get("description", "")
+    else:
+        # Build channel-link description (Richie's Syndicate style)
+        def _find_ch(keywords: list[str]) -> discord.TextChannel | None:
+            for ch in guild.text_channels:
+                for kw in keywords:
+                    if kw in ch.name.lower():
+                        return ch
+            return None
 
-    rules_ch    = _find_ch(["rules"])
-    announce_ch = _find_ch(["announce"])
-    # Try hardcoded general channel first, fall back to keyword search
-    general_ch  = guild.get_channel(1476769779397165060) or _find_ch(["general"])  # type: ignore[assignment]
-    trading_ch  = _find_ch(["trading", "trade"])
-    giveaway_ch = _find_ch(["giveaway"])
+        rules_ch    = _find_ch(["rules"])
+        announce_ch = _find_ch(["announce"])
+        general_ch  = guild.get_channel(1476769779397165060) or _find_ch(["general"])  # type: ignore[assignment]
+        trading_ch  = _find_ch(["trading", "trade"])
+        giveaway_ch = _find_ch(["giveaway"])
 
-    def _ref(ch: discord.TextChannel | None) -> str:
-        return ch.mention if ch else "—"
+        def _ref(ch: discord.TextChannel | None) -> str:
+            return ch.mention if ch else "—"
 
-    desc = (
-        f"Here at Richies Gaming we are everything Arc Raiders! Below are links "
-        f"for the important sections of the server.\n\n"
-        f"Rules: {_ref(rules_ch)}\n"
-        f"Announcements: {_ref(announce_ch)}\n"
-        f"General Chat: {_ref(general_ch)}\n"
-        f"Trading: {_ref(trading_ch)}\n"
-        f"Giveaway: {_ref(giveaway_ch)}"
-    )
+        desc = (
+            f"Here at Richies Gaming we are everything Arc Raiders! Below are links "
+            f"for the important sections of the server.\n\n"
+            f"Rules: {_ref(rules_ch)}\n"
+            f"Announcements: {_ref(announce_ch)}\n"
+            f"General Chat: {_ref(general_ch)}\n"
+            f"Trading: {_ref(trading_ch)}\n"
+            f"Giveaway: {_ref(giveaway_ch)}"
+        )
 
-    embed = discord.Embed(
-        title="Welcome Too Richie's Syndicate",
-        description=desc,
-        color=discord.Color.from_rgb(43, 45, 49),
-    )
+    title = config["title"] if config else "Welcome Too Richie's Syndicate"
+    color = config["color"] if config else discord.Color.from_rgb(43, 45, 49)
+    image_filename = config["image"] if config else "arc_raiders.jpg"
+
+    embed = discord.Embed(title=title, description=desc, color=color)
     embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
     embed.set_footer(text=f"We now have {guild.member_count} Members!")
 
-    image_path = os.path.join(os.path.dirname(__file__), "arc_raiders.jpg")
+    image_path = os.path.join(os.path.dirname(__file__), image_filename)
     try:
         if os.path.exists(image_path):
-            embed.set_image(url="attachment://arc_raiders.jpg")
-            file = discord.File(image_path, filename="arc_raiders.jpg")
+            embed.set_image(url=f"attachment://{image_filename}")
+            file = discord.File(image_path, filename=image_filename)
             await welcome_channel.send(content=member.mention, embed=embed, file=file)
         else:
             await welcome_channel.send(content=member.mention, embed=embed)
