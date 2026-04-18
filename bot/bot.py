@@ -7363,7 +7363,11 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
         await interaction.followup.send("❌ Could not find the shop-list channel.", ephemeral=True)
         return
 
-    embed = discord.Embed(
+    async def _send(*args, **kwargs):
+        await ch.send(*args, **kwargs)
+
+    # Header embed
+    header = discord.Embed(
         title="🛒 ArcSellingServer Price List",
         description=(
             "Everything ArcRaiders related, all in one place.\n"
@@ -7372,39 +7376,49 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
         ),
         color=discord.Color.from_rgb(43, 45, 49),
     )
-    embed.set_image(url="https://arcraiders.wiki/w/images/f/f3/ARCRaiders_Wiki_Banner.png")
+    header.set_image(url="https://arcraiders.wiki/w/images/f/f3/ARCRaiders_Wiki_Banner.png")
+    await _send(embed=header)
 
-    # Weapons — Legendary
-    legendary = [w for w in _SHOP_WEAPONS if w[1] == "£1.50"]
-    embed.add_field(
-        name="⚔️  Legendary Weapons — £1.50 / $2",
-        value="\n".join(f"• {w[0]}" for w in legendary),
-        inline=False,
+    # --- Weapons section ---
+    weapon_embeds: list[discord.Embed] = []
+    for name, gbp, usd, img_url, rgb in _SHOP_WEAPONS:
+        e = discord.Embed(
+            title=name,
+            description=f"**{gbp}** / **{usd}**",
+            color=discord.Color.from_rgb(*rgb),
+        )
+        e.set_thumbnail(url=img_url)
+        weapon_embeds.append(e)
+
+    section_weapons = discord.Embed(title="⚔️  Weapons", color=discord.Color.from_rgb(60, 60, 60))
+    await _send(embeds=[section_weapons] + weapon_embeds[:9])
+    for i in range(9, len(weapon_embeds), 10):
+        await _send(embeds=weapon_embeds[i:i + 10])
+
+    # --- Keys section ---
+    key_lines = "\n".join(f"{n} — **{gbp}** / **{usd}**" for n, gbp, usd, _ in _SHOP_KEYS)
+    keys_embed = discord.Embed(
+        title="🔑  Keys",
+        description=key_lines,
+        color=discord.Color.from_rgb(138, 43, 226),
     )
+    keys_embed.set_thumbnail(url="https://arcraiders.wiki/w/images/4/49/Icon_Key.png")
+    await _send(embed=keys_embed)
 
-    # Weapons — Epic
-    epic = [w for w in _SHOP_WEAPONS if w[1] == "£1"]
-    embed.add_field(
-        name="⚔️  Epic Weapons — £1 / $1.50",
-        value="\n".join(f"• {w[0]}" for w in epic),
-        inline=False,
-    )
+    # --- Augments section ---
+    aug_embeds: list[discord.Embed] = []
+    for name, gbp, usd, img_url in _SHOP_AUGMENTS:
+        e = discord.Embed(
+            title=name,
+            description=f"**{gbp}** / **{usd}**",
+            color=discord.Color.from_rgb(138, 43, 226),
+        )
+        e.set_thumbnail(url=img_url)
+        aug_embeds.append(e)
 
-    # Keys
-    embed.add_field(
-        name="🔑  Keys",
-        value="\n".join(f"{n} — **{gbp}** / **{usd}**" for n, gbp, usd, _ in _SHOP_KEYS),
-        inline=False,
-    )
+    section_aug = discord.Embed(title="🧰  Augments (Mk3)", color=discord.Color.from_rgb(60, 60, 60))
+    await _send(embeds=[section_aug] + aug_embeds)
 
-    # Augments
-    embed.add_field(
-        name="🧰  Augments (Mk3) — 50p / $1",
-        value="\n".join(f"• {a[0]}" for a in _SHOP_AUGMENTS),
-        inline=False,
-    )
-
-    await ch.send(embed=embed)
     await interaction.followup.send(f"✅ Price list posted in {ch.mention}!", ephemeral=True)
 
 
