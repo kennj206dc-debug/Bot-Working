@@ -7350,10 +7350,21 @@ _SHOP_AUGMENTS = [
 ]
 
 
-@tree.command(name="shoplist", description="Display the full ArcSellingServer price list")
+SHOPLIST_CHANNEL_ID = 1487457404462436474  # #shop-list channel in ArcSellingServer
+
+
+@tree.command(name="shoplist", description="Post the full ArcSellingServer price list to the shop channel")
 @app_commands.guilds(discord.Object(id=1487218537796731103))
 async def cmd_shoplist(interaction: discord.Interaction) -> None:
-    await interaction.response.defer()
+    await interaction.response.defer(ephemeral=True)
+
+    ch = bot.get_channel(SHOPLIST_CHANNEL_ID)
+    if not isinstance(ch, discord.TextChannel):
+        await interaction.followup.send("❌ Could not find the shop-list channel.", ephemeral=True)
+        return
+
+    async def _send(*args, **kwargs):
+        await ch.send(*args, **kwargs)
 
     # Header embed
     header = discord.Embed(
@@ -7366,10 +7377,9 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
         color=discord.Color.from_rgb(43, 45, 49),
     )
     header.set_image(url="https://arcraiders.wiki/w/images/f/f3/ARCRaiders_Wiki_Banner.png")
-    await interaction.followup.send(embed=header)
+    await _send(embed=header)
 
     # --- Weapons section ---
-    # Build one embed per weapon (thumbnail = wiki image)
     weapon_embeds: list[discord.Embed] = []
     for name, gbp, usd, img_url, rgb in _SHOP_WEAPONS:
         e = discord.Embed(
@@ -7380,14 +7390,10 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
         e.set_thumbnail(url=img_url)
         weapon_embeds.append(e)
 
-    # Discord allows max 10 embeds per message — send weapons in batches with a section header
     section_weapons = discord.Embed(title="⚔️  Weapons", color=discord.Color.from_rgb(60, 60, 60))
-    # First batch: section header + up to 9 weapon embeds
-    first_batch = [section_weapons] + weapon_embeds[:9]
-    await interaction.followup.send(embeds=first_batch)
-    # Remaining weapons (if any)
+    await _send(embeds=[section_weapons] + weapon_embeds[:9])
     for i in range(9, len(weapon_embeds), 10):
-        await interaction.followup.send(embeds=weapon_embeds[i:i + 10])
+        await _send(embeds=weapon_embeds[i:i + 10])
 
     # --- Keys section ---
     key_lines = "\n".join(f"{n} — **{gbp}** / **{usd}**" for n, gbp, usd, _ in _SHOP_KEYS)
@@ -7397,7 +7403,7 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
         color=discord.Color.from_rgb(138, 43, 226),
     )
     keys_embed.set_thumbnail(url="https://arcraiders.wiki/w/images/4/49/Icon_Key.png")
-    await interaction.followup.send(embed=keys_embed)
+    await _send(embed=keys_embed)
 
     # --- Augments section ---
     aug_embeds: list[discord.Embed] = []
@@ -7411,7 +7417,9 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
         aug_embeds.append(e)
 
     section_aug = discord.Embed(title="🧰  Augments (Mk3)", color=discord.Color.from_rgb(60, 60, 60))
-    await interaction.followup.send(embeds=[section_aug] + aug_embeds)
+    await _send(embeds=[section_aug] + aug_embeds)
+
+    await interaction.followup.send(f"✅ Price list posted in {ch.mention}!", ephemeral=True)
 
 
 # ---------------------------------------------------------------------------
