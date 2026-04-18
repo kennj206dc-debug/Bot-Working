@@ -5173,7 +5173,8 @@ WELCOME_CONFIGS: dict[int, dict] = {
         "title": "Welcome Too ArcSellingServer",
         "description": (
             "Here at ArcSellingServer We do everything ArcRaiders related "
-            "Make a ticket in this sever <#1488953233392144605> too purchase"
+            "Make a ticket in this sever <#1488953233392144605> too purchase\n\n"
+            "Shop: <#1487457404462436474>"
         ),
         "image": "arc_selling_server.png",
         "color": discord.Color.from_rgb(43, 45, 49),
