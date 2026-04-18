@@ -5157,11 +5157,19 @@ async def on_member_remove(member: discord.Member) -> None:
             pass
 
 
+WELCOME_CHANNEL_IDS: dict[int, int] = {
+    1476769778948509861: 1481284678999605259,
+}
+
 async def _send_welcome(member: discord.Member) -> None:
     """Send a welcome embed to the welcome channel when a member joins."""
     guild = member.guild
-    welcome_channel = guild.get_channel(1481284678999605259)
+
+    # Determine welcome channel — per-guild override first, then fallback to default ID
+    welcome_channel_id = WELCOME_CHANNEL_IDS.get(guild.id, 1481284678999605259)
+    welcome_channel = guild.get_channel(welcome_channel_id)
     if not isinstance(welcome_channel, discord.TextChannel):
+        print(f"[Welcome] Could not find welcome channel {welcome_channel_id} in guild {guild.id}")
         return
 
     def _find_ch(keywords: list[str]) -> discord.TextChannel | None:
@@ -5173,7 +5181,8 @@ async def _send_welcome(member: discord.Member) -> None:
 
     rules_ch    = _find_ch(["rules"])
     announce_ch = _find_ch(["announce"])
-    general_ch  = guild.get_channel(1476769779397165060)  # type: ignore[assignment]
+    # Try hardcoded general channel first, fall back to keyword search
+    general_ch  = guild.get_channel(1476769779397165060) or _find_ch(["general"])  # type: ignore[assignment]
     trading_ch  = _find_ch(["trading", "trade"])
     giveaway_ch = _find_ch(["giveaway"])
 
@@ -5196,13 +5205,16 @@ async def _send_welcome(member: discord.Member) -> None:
         color=discord.Color.from_rgb(43, 45, 49),
     )
     embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
-    embed.set_image(url="attachment://arc_raiders.jpg")
     embed.set_footer(text=f"We now have {guild.member_count} Members!")
 
     image_path = os.path.join(os.path.dirname(__file__), "arc_raiders.jpg")
     try:
-        file = discord.File(image_path, filename="arc_raiders.jpg")
-        await welcome_channel.send(content=member.mention, embed=embed, file=file)
+        if os.path.exists(image_path):
+            embed.set_image(url="attachment://arc_raiders.jpg")
+            file = discord.File(image_path, filename="arc_raiders.jpg")
+            await welcome_channel.send(content=member.mention, embed=embed, file=file)
+        else:
+            await welcome_channel.send(content=member.mention, embed=embed)
     except Exception as e:
         print(f"[Welcome] Failed to send welcome message: {e}")
 
