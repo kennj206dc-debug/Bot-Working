@@ -583,6 +583,9 @@ def _set_xp(guild_id: int, user_id: int, xp: int) -> int:
 # Role IDs that are treated as moderators/admins across all commands
 ALLOWED_ROLE_IDS: set[int] = {1481174048770756692, 1486393866872426596}
 
+# Role IDs allowed to mark/remove Deal of the Day listings (includes shop staff)
+DOD_STAFF_ROLE_IDS: set[int] = ALLOWED_ROLE_IDS | {1494875163873775816, 1487773069970899036}
+
 STICKY_ALLOWED_ROLES = {"Moderator", "Manager", "Admin", "Owner"}
 
 
@@ -7209,7 +7212,7 @@ class _DodSoldView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
         member = interaction.guild.get_member(interaction.user.id) if interaction.guild else None
-        if not member or not any(r.id in ALLOWED_ROLE_IDS for r in member.roles):
+        if not member or not any(r.id in DOD_STAFF_ROLE_IDS for r in member.roles):
             await interaction.response.send_message(
                 "Only staff can mark a deal as sold.", ephemeral=True
             )
