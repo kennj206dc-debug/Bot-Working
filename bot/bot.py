@@ -5155,6 +5155,9 @@ async def on_member_join(member: discord.Member) -> None:
 async def on_member_remove(member: discord.Member) -> None:
     guild = member.guild
 
+    if _modlog_is_dup(guild.id, member.id, "leave"):
+        return
+
     # Mod log
     roles = [r.mention for r in member.roles if r != guild.default_role]
     embed = discord.Embed(title="📤 Member Left", color=discord.Color.red(),
@@ -5175,14 +5178,16 @@ async def on_member_remove(member: discord.Member) -> None:
         inviter = guild.get_member(inviter_id) or await bot.fetch_user(inviter_id)
         try:
             await log_channel.send(
-                f"**{member.display_name}** left the server, they were invited by {inviter.mention}."
+                f"**{member.display_name}** left the server, they were invited by {inviter.mention}.",
+                allowed_mentions=discord.AllowedMentions.none(),
             )
         except Exception:
             pass
     else:
         try:
             await log_channel.send(
-                f"**{member.display_name}** left the server."
+                f"**{member.display_name}** left the server.",
+                allowed_mentions=discord.AllowedMentions.none(),
             )
         except Exception:
             pass
