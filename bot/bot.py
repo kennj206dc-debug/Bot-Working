@@ -5113,7 +5113,8 @@ async def on_member_join(member: discord.Member) -> None:
                 try:
                     await log_channel.send(
                         f"{member.mention} has been invited by {inv.inviter.mention} "
-                        f"and has now {new_total} invite{'s' if new_total != 1 else ''}."
+                        f"and has now {new_total} invite{'s' if new_total != 1 else ''}.",
+                        allowed_mentions=discord.AllowedMentions.none(),
                     )
                 except Exception:
                     pass
@@ -5125,7 +5126,8 @@ async def on_member_join(member: discord.Member) -> None:
         if isinstance(log_channel, discord.TextChannel):
             try:
                 await log_channel.send(
-                    f"{member.mention} joined via the server's vanity URL."
+                    f"{member.mention} joined via the server's vanity URL.",
+                    allowed_mentions=discord.AllowedMentions.none(),
                 )
             except Exception:
                 pass
