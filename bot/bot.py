@@ -2128,6 +2128,18 @@ class ShopTicketCloseView(discord.ui.View):
                 )
             except (discord.Forbidden, discord.HTTPException):
                 pass
+        # Also lock role 1495113658773016608 out of typing once ticket is claimed
+        _extra_lock_role = interaction.guild.get_role(1495113658773016608)
+        if _extra_lock_role:
+            try:
+                await channel.set_permissions(
+                    _extra_lock_role,
+                    send_messages=False,
+                    read_messages=True,
+                    reason="Ticket locked to claiming owner only",
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                pass
         try:
             await channel.set_permissions(
                 member,
