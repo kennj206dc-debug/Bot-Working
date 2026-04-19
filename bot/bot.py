@@ -753,7 +753,46 @@ def _invite_db_setup() -> None:
             "inviter_id INTEGER NOT NULL, "
             "PRIMARY KEY (guild_id, member_id))"
         )
+        # Persistent event dedup — survives bot restarts/reconnects.
+        # Stores the Unix timestamp of the last time we processed each
+        # (guild, member, event_type) so replayed Discord events are ignored.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS member_events "
+            "(guild_id INTEGER NOT NULL, member_id INTEGER NOT NULL, "
+            "event_type TEXT NOT NULL, processed_at INTEGER NOT NULL, "
+            "PRIMARY KEY (guild_id, member_id, event_type))"
+        )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def _member_event_is_dup(guild_id: int, member_id: int, event_type: str,
+                          ttl: int = 60) -> bool:
+    """Return True if this join/leave was already processed within *ttl* seconds.
+
+    Uses the database so the check survives bot restarts and Discord reconnects.
+    If it is NOT a duplicate, records the event timestamp and returns False.
+    """
+    import time as _t
+    now = int(_t.time())
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT processed_at FROM member_events "
+            "WHERE guild_id=? AND member_id=? AND event_type=?",
+            (guild_id, member_id, event_type),
+        ).fetchone()
+        if row and (now - row[0]) < ttl:
+            return True  # duplicate within the TTL window
+        # Record (or update) the event timestamp
+        conn.execute(
+            "INSERT OR REPLACE INTO member_events "
+            "(guild_id, member_id, event_type, processed_at) VALUES (?, ?, ?, ?)",
+            (guild_id, member_id, event_type, now),
+        )
+        conn.commit()
+        return False
     finally:
         conn.close()
 
@@ -778,6 +817,19 @@ def _inviter_get(guild_id: int, member_id: int) -> int | None:
             (guild_id, member_id),
         ).fetchone()
         return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def _inviter_delete(guild_id: int, member_id: int) -> None:
+    """Remove the stored inviter record for a member (called when they leave)."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn.execute(
+            "DELETE FROM member_inviters WHERE guild_id=? AND member_id=?",
+            (guild_id, member_id),
+        )
+        conn.commit()
     finally:
         conn.close()
 
@@ -5066,80 +5118,77 @@ async def on_invite_delete(invite: discord.Invite) -> None:
 async def on_member_join(member: discord.Member) -> None:
     guild = member.guild
 
-    if _modlog_is_dup(guild.id, member.id, "join"):
+    # ── Persistent dedup (survives bot restarts / Discord reconnects) ──────────
+    # Discord sometimes replays gateway events after a reconnect.  We write a
+    # timestamp to SQLite the first time we process a join so that any replay
+    # within 90 seconds is silently ignored.
+    if _member_event_is_dup(guild.id, member.id, "join", ttl=90):
+        print(f"[Invites] Duplicate join event for {member} — skipped.")
         return
 
-    # Mod log
+    # ── Mod-log embed ──────────────────────────────────────────────────────────
     embed = discord.Embed(title="📥 Member Joined", color=discord.Color.green(),
                           timestamp=discord.utils.utcnow())
     embed.add_field(name="Member", value=f"{member.mention} (`{member}`)", inline=True)
-    embed.add_field(name="Account created", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
+    embed.add_field(name="Account created",
+                    value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.set_footer(text=f"User ID: {member.id} • Total members: {guild.member_count}")
     await _send_mod_log(guild, embed)
 
-    # Send welcome message
+    # ── Welcome message ────────────────────────────────────────────────────────
     await _send_welcome(member)
 
-    # Serialize invite tracking per guild to prevent race conditions when
-    # multiple members join simultaneously or the same event fires twice
+    # ── Invite tracking (serialised per guild to avoid races) ─────────────────
     if guild.id not in _invite_process_locks:
         _invite_process_locks[guild.id] = asyncio.Lock()
+
     async with _invite_process_locks[guild.id]:
+        old_cache      = _invite_cache.get(guild.id, {})
+        old_vanity     = _vanity_invite_uses.get(guild.id, 0)
 
-        # Guard: skip if this member was already credited during this session
-        if _inviter_get(guild.id, member.id) is not None:
-            return
-
-        old_cache = _invite_cache.get(guild.id, {})
-        old_vanity_uses = _vanity_invite_uses.get(guild.id, 0)
-
-        # Fetch current invite counts to find which one increased
         try:
             current_invites = await guild.invites()
         except discord.Forbidden:
             return
 
-        # Always refresh the regular invite cache for the next join
+        # Refresh cache for the NEXT join before we do anything else
         _invite_cache[guild.id] = {inv.code: inv.uses or 0 for inv in current_invites}
 
-        # Also refresh vanity invite cache
         try:
             vanity = await guild.vanity_invite()
-            new_vanity_uses = vanity.uses or 0 if vanity else 0
+            new_vanity = vanity.uses or 0 if vanity else 0
         except (discord.Forbidden, discord.HTTPException):
-            new_vanity_uses = old_vanity_uses
-        _vanity_invite_uses[guild.id] = new_vanity_uses
+            new_vanity = old_vanity
+        _vanity_invite_uses[guild.id] = new_vanity
 
-        log_channel = guild.get_channel(INVITE_LOG_CHANNEL_ID)
+        log_ch = guild.get_channel(INVITE_LOG_CHANNEL_ID)
 
-        # Check regular invites
+        # Find which regular invite was just used
         for inv in current_invites:
-            old_uses = old_cache.get(inv.code, 0)
-            if (inv.uses or 0) > old_uses and inv.inviter:
+            if (inv.uses or 0) > old_cache.get(inv.code, 0) and inv.inviter:
                 _inviter_store(guild.id, member.id, inv.inviter.id)
-                new_total = _invite_db_add(guild.id, inv.inviter.id, 1)
-                print(
-                    f"[Invites] {member} joined via {inv.inviter}'s invite "
-                    f"(code: {inv.code}). Inviter now has {new_total} invite(s)."
-                )
-                if isinstance(log_channel, discord.TextChannel):
+                total = _invite_db_add(guild.id, inv.inviter.id, 1)
+                print(f"[Invites] {member} joined via {inv.inviter}'s invite "
+                      f"(code: {inv.code}). Inviter now has {total} invite(s).")
+                if isinstance(log_ch, discord.TextChannel):
                     try:
-                        await log_channel.send(
-                            f"{member.mention} has been invited by {inv.inviter.mention} "
-                            f"and has now {new_total} invite{'s' if new_total != 1 else ''}.",
+                        await log_ch.send(
+                            f"{member.mention} has been invited by "
+                            f"{inv.inviter.mention} and they now have "
+                            f"{total} invite{'s' if total != 1 else ''}.",
                             allowed_mentions=discord.AllowedMentions.none(),
                         )
                     except Exception:
                         pass
                 return
 
-        # Check vanity URL
-        if new_vanity_uses > old_vanity_uses:
+        # Vanity URL join
+        if new_vanity > old_vanity:
             print(f"[Invites] {member} joined via the server vanity URL.")
-            if isinstance(log_channel, discord.TextChannel):
+            if isinstance(log_ch, discord.TextChannel):
                 try:
-                    await log_channel.send(
+                    await log_ch.send(
                         f"{member.mention} joined via the server's vanity URL.",
                         allowed_mentions=discord.AllowedMentions.none(),
                     )
@@ -5147,7 +5196,6 @@ async def on_member_join(member: discord.Member) -> None:
                     pass
             return
 
-        # Could not determine inviter (OAuth, discovery, etc.)
         print(f"[Invites] {member} joined but could not determine inviter.")
 
 
@@ -5155,10 +5203,12 @@ async def on_member_join(member: discord.Member) -> None:
 async def on_member_remove(member: discord.Member) -> None:
     guild = member.guild
 
-    if _modlog_is_dup(guild.id, member.id, "leave"):
+    # ── Persistent dedup (survives bot restarts / Discord reconnects) ──────────
+    if _member_event_is_dup(guild.id, member.id, "leave", ttl=90):
+        print(f"[Invites] Duplicate leave event for {member} — skipped.")
         return
 
-    # Mod log
+    # ── Mod-log embed ──────────────────────────────────────────────────────────
     roles = [r.mention for r in member.roles if r != guild.default_role]
     embed = discord.Embed(title="📤 Member Left", color=discord.Color.red(),
                           timestamp=discord.utils.utcnow())
@@ -5169,23 +5219,29 @@ async def on_member_remove(member: discord.Member) -> None:
     embed.set_footer(text=f"User ID: {member.id} • Total members: {guild.member_count}")
     await _send_mod_log(guild, embed)
 
-    log_channel = guild.get_channel(INVITE_LOG_CHANNEL_ID)
-    if not isinstance(log_channel, discord.TextChannel):
+    # ── Invite-log message ─────────────────────────────────────────────────────
+    log_ch = guild.get_channel(INVITE_LOG_CHANNEL_ID)
+    if not isinstance(log_ch, discord.TextChannel):
         return
 
+    # Look up who originally invited them, then clear the record so a future
+    # re-join is tracked fresh (avoids the DB guard blocking a legitimate rejoin)
     inviter_id = _inviter_get(guild.id, member.id)
+    _inviter_delete(guild.id, member.id)
+
     if inviter_id:
         inviter = guild.get_member(inviter_id) or await bot.fetch_user(inviter_id)
         try:
-            await log_channel.send(
-                f"**{member.display_name}** left the server, they were invited by {inviter.mention}.",
+            await log_ch.send(
+                f"**{member.display_name}** left the server. "
+                f"They were originally invited by {inviter.mention}.",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except Exception:
             pass
     else:
         try:
-            await log_channel.send(
+            await log_ch.send(
                 f"**{member.display_name}** left the server.",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
