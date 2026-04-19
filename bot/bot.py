@@ -714,7 +714,11 @@ _vanity_invite_uses: dict[int, int] = {}
 # Prevents duplicate log entries caused by bot restarts replaying Discord events
 import time as _time
 _modlog_dedup: dict[tuple, float] = {}
-_MODLOG_DEDUP_TTL = 10  # seconds — same event within this window is ignored
+_MODLOG_DEDUP_TTL = 30  # seconds — same event within this window is ignored
+
+# Per-guild async lock to serialize invite tracking and prevent race conditions
+# when multiple members join at the same time (or the same event fires twice)
+_invite_process_locks: dict[int, asyncio.Lock] = {}
 
 
 def _modlog_is_dup(guild_id: int, user_id: int, key: str) -> bool:
@@ -5077,64 +5081,74 @@ async def on_member_join(member: discord.Member) -> None:
     # Send welcome message
     await _send_welcome(member)
 
-    old_cache = _invite_cache.get(guild.id, {})
-    old_vanity_uses = _vanity_invite_uses.get(guild.id, 0)
+    # Serialize invite tracking per guild to prevent race conditions when
+    # multiple members join simultaneously or the same event fires twice
+    if guild.id not in _invite_process_locks:
+        _invite_process_locks[guild.id] = asyncio.Lock()
+    async with _invite_process_locks[guild.id]:
 
-    # Fetch current invite counts to find which one increased
-    try:
-        current_invites = await guild.invites()
-    except discord.Forbidden:
-        return
+        # Guard: skip if this member was already credited during this session
+        if _inviter_get(guild.id, member.id) is not None:
+            return
 
-    # Always refresh the regular invite cache for the next join
-    _invite_cache[guild.id] = {inv.code: inv.uses or 0 for inv in current_invites}
+        old_cache = _invite_cache.get(guild.id, {})
+        old_vanity_uses = _vanity_invite_uses.get(guild.id, 0)
 
-    # Also refresh vanity invite cache
-    try:
-        vanity = await guild.vanity_invite()
-        new_vanity_uses = vanity.uses or 0 if vanity else 0
-    except (discord.Forbidden, discord.HTTPException):
-        new_vanity_uses = old_vanity_uses
-    _vanity_invite_uses[guild.id] = new_vanity_uses
+        # Fetch current invite counts to find which one increased
+        try:
+            current_invites = await guild.invites()
+        except discord.Forbidden:
+            return
 
-    log_channel = guild.get_channel(INVITE_LOG_CHANNEL_ID)
+        # Always refresh the regular invite cache for the next join
+        _invite_cache[guild.id] = {inv.code: inv.uses or 0 for inv in current_invites}
 
-    # Check regular invites
-    for inv in current_invites:
-        old_uses = old_cache.get(inv.code, 0)
-        if (inv.uses or 0) > old_uses and inv.inviter:
-            new_total = _invite_db_add(guild.id, inv.inviter.id, 1)
-            _inviter_store(guild.id, member.id, inv.inviter.id)
-            print(
-                f"[Invites] {member} joined via {inv.inviter}'s invite "
-                f"(code: {inv.code}). Inviter now has {new_total} invite(s)."
-            )
+        # Also refresh vanity invite cache
+        try:
+            vanity = await guild.vanity_invite()
+            new_vanity_uses = vanity.uses or 0 if vanity else 0
+        except (discord.Forbidden, discord.HTTPException):
+            new_vanity_uses = old_vanity_uses
+        _vanity_invite_uses[guild.id] = new_vanity_uses
+
+        log_channel = guild.get_channel(INVITE_LOG_CHANNEL_ID)
+
+        # Check regular invites
+        for inv in current_invites:
+            old_uses = old_cache.get(inv.code, 0)
+            if (inv.uses or 0) > old_uses and inv.inviter:
+                _inviter_store(guild.id, member.id, inv.inviter.id)
+                new_total = _invite_db_add(guild.id, inv.inviter.id, 1)
+                print(
+                    f"[Invites] {member} joined via {inv.inviter}'s invite "
+                    f"(code: {inv.code}). Inviter now has {new_total} invite(s)."
+                )
+                if isinstance(log_channel, discord.TextChannel):
+                    try:
+                        await log_channel.send(
+                            f"{member.mention} has been invited by {inv.inviter.mention} "
+                            f"and has now {new_total} invite{'s' if new_total != 1 else ''}.",
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                    except Exception:
+                        pass
+                return
+
+        # Check vanity URL
+        if new_vanity_uses > old_vanity_uses:
+            print(f"[Invites] {member} joined via the server vanity URL.")
             if isinstance(log_channel, discord.TextChannel):
                 try:
                     await log_channel.send(
-                        f"{member.mention} has been invited by {inv.inviter.mention} "
-                        f"and has now {new_total} invite{'s' if new_total != 1 else ''}.",
+                        f"{member.mention} joined via the server's vanity URL.",
                         allowed_mentions=discord.AllowedMentions.none(),
                     )
                 except Exception:
                     pass
             return
 
-    # Check vanity URL
-    if new_vanity_uses > old_vanity_uses:
-        print(f"[Invites] {member} joined via the server vanity URL.")
-        if isinstance(log_channel, discord.TextChannel):
-            try:
-                await log_channel.send(
-                    f"{member.mention} joined via the server's vanity URL.",
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            except Exception:
-                pass
-        return
-
-    # Could not determine inviter (OAuth, discovery, etc.)
-    print(f"[Invites] {member} joined but could not determine inviter.")
+        # Could not determine inviter (OAuth, discovery, etc.)
+        print(f"[Invites] {member} joined but could not determine inviter.")
 
 
 @bot.event
