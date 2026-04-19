@@ -4748,7 +4748,6 @@ async def on_message(message: discord.Message) -> None:
         ch_id = message.channel.id
         claimer_id = _ticket_claim_get(ch_id)
         if claimer_id and claimer_id == message.author.id:
-            shop_owner_role = message.guild.get_role(SHOP_OWNER_ROLE_ID)
             unlocked_owners: list[str] = []
             for mentioned in message.mentions:
                 if mentioned.bot:
@@ -4756,14 +4755,15 @@ async def on_message(message: discord.Message) -> None:
                 m = message.guild.get_member(mentioned.id)
                 if not m:
                     continue
-                if not (shop_owner_role and shop_owner_role in m.roles):
-                    continue  # Only grant access to other owners via @mention
+                # Grant access to anyone with a shop staff or mod role
+                if not any(r.id in SHOP_STAFF_ROLE_IDS for r in m.roles):
+                    continue
                 try:
                     await message.channel.set_permissions(
                         m,
                         send_messages=True,
                         read_messages=True,
-                        reason="Claimer granted owner access via @mention",
+                        reason="Claimer granted staff access via @mention",
                     )
                     unlocked_owners.append(m.mention)
                 except (discord.Forbidden, discord.HTTPException):
