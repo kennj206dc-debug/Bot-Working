@@ -1075,87 +1075,162 @@ async def _fetch_latest_tiktok_video(username: str) -> dict | None:
 async def _check_tiktok_live(unique_id: str) -> tuple[bool, dict | None]:
     """Return (is_live, room_info_dict_or_None).
 
-    Scrapes the TikTok profile page directly for room_id, then confirms via
-    TikTok's check_alive endpoint. This avoids the TikTokLive webcast scraper
-    which TikTok blocks aggressively.
+    Uses multiple methods in priority order:
+    1. webcast/room/enter/ — accepts unique_id directly, works from server IPs
+    2. user/detail API — may work; extracts roomId
+    3. Page scrape of /live — last resort fallback
     """
-    import re, json as _json
+    import re
 
     username = unique_id.lstrip("@")
-    headers = {
+
+    # Headers that mimic a real browser visiting TikTok
+    web_headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/122.0.0.0 Safari/537.36"
+            "Chrome/124.0.0.0 Safari/537.36"
         ),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept": "application/json, text/plain, */*",
         "Accept-Language": "en-US,en;q=0.9",
         "Accept-Encoding": "gzip, deflate, br",
+        "Referer": "https://www.tiktok.com/",
+        "Origin": "https://www.tiktok.com",
+    }
+    page_headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        # Note: Accept-Encoding intentionally omitted — httpx handles decompression
+        # automatically only when we don't set this header manually.
         "Cache-Control": "no-cache",
-        "Pragma": "no-cache",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "none",
-        "Sec-Fetch-User": "?1",
+        "Referer": "https://www.tiktok.com/",
         "Upgrade-Insecure-Requests": "1",
     }
 
-    try:
-        # Step 1: Try TikTok's internal user-detail API (fast + reliable)
-        api_url = (
-            f"https://www.tiktok.com/api/user/detail/"
-            f"?uniqueId={username}&aid=1988&app_language=en&app_name=tiktok_web"
-        )
-        room_id: str | None = None
-        _tiktok_avatar_cache: dict = {}
-        try:
-            async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=10) as hx:
-                api_resp = await hx.get(api_url)
-            api_data = api_resp.json()
-            user_info = (api_data.get("userInfo") or {}).get("user") or {}
-            room_id = user_info.get("roomId") or user_info.get("liveRoomId") or None
-            if room_id and str(room_id) == "0":
-                room_id = None
-            # Grab avatar for embed image
-            _tiktok_avatar_cache["url"] = (
-                user_info.get("avatarLarger")
-                or user_info.get("avatarMedium")
-                or user_info.get("avatarThumb")
-                or ""
-            )
-        except Exception:
-            pass
+    room_id: str | None = None
+    avatar_url: str = ""
 
-        # Step 2: Fallback — scrape the /live page for room_id
+    try:
+        # ── Method 1: webcast/room/enter/ ─────────────────────────────────────
+        # This endpoint accepts `unique_id` directly and returns live status +
+        # room data without needing to scrape the HTML page.  It works from
+        # server IPs where the main www.tiktok.com API is blocked.
+        try:
+            enter_params = {
+                "aid": "1988",
+                "unique_id": username,
+                "version_code": "180800",
+                "app_name": "tiktok_web",
+                "device_platform": "web",
+                "browser_language": "en-US",
+                "browser_platform": "Win32",
+                "browser_name": "Mozilla",
+                "browser_version": "5.0 (Windows NT 10.0; Win64; x64)",
+            }
+            async with httpx.AsyncClient(
+                headers=web_headers, follow_redirects=True, timeout=15
+            ) as hx:
+                enter_resp = await hx.get(
+                    "https://webcast.tiktok.com/webcast/room/enter/",
+                    params=enter_params,
+                )
+            enter_data = enter_resp.json()
+            room_data = enter_data.get("data") or {}
+            status = room_data.get("status")
+            r_id = str(room_data.get("id_str") or room_data.get("id") or "")
+
+            print(f"[TikTok] {unique_id} enter/ → status={status} room={r_id}")
+
+            if status == 2 and r_id and r_id != "0":
+                # status 2 = streaming live
+                return True, room_data
+
+            if status == 4:
+                # status 4 = definitively offline
+                print(f"[TikTok] {unique_id} offline (status=4 from enter/)")
+                return False, None
+
+            # Any other status: record room_id if present and keep trying
+            if r_id and r_id != "0":
+                room_id = r_id
+        except Exception as e:
+            print(f"[TikTok] enter/ failed for {unique_id}: {e}")
+
+        # ── Method 2: user/detail API ─────────────────────────────────────────
         if not room_id:
-            profile_url = f"https://www.tiktok.com/@{username}/live"
-            async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=15) as hx:
-                resp = await hx.get(profile_url)
-            html = resp.text
-            patterns = [
-                r'"roomId"\s*:\s*"(\d+)"',
-                r'"room_id"\s*:\s*"(\d+)"',
-                r'"liveRoomId"\s*:\s*"(\d+)"',
-                r'"RoomId"\s*:\s*"(\d+)"',
-            ]
-            for pat in patterns:
-                m = re.search(pat, html)
-                if m and m.group(1) != "0":
-                    room_id = m.group(1)
-                    break
+            try:
+                detail_url = (
+                    f"https://www.tiktok.com/api/user/detail/"
+                    f"?uniqueId={username}&aid=1988&app_language=en&app_name=tiktok_web"
+                )
+                async with httpx.AsyncClient(
+                    headers=web_headers, follow_redirects=True, timeout=10
+                ) as hx:
+                    detail_resp = await hx.get(detail_url)
+                detail_data = detail_resp.json()
+                user_info = (detail_data.get("userInfo") or {}).get("user") or {}
+                r_id = str(user_info.get("roomId") or user_info.get("liveRoomId") or "")
+                if r_id and r_id != "0":
+                    room_id = r_id
+                avatar_url = (
+                    user_info.get("avatarLarger")
+                    or user_info.get("avatarMedium")
+                    or user_info.get("avatarThumb")
+                    or ""
+                )
+            except Exception as e:
+                print(f"[TikTok] user/detail failed for {unique_id}: {e}")
+
+        # ── Method 3: scrape /live page ───────────────────────────────────────
+        if not room_id:
+            try:
+                import zlib
+                async with httpx.AsyncClient(
+                    headers=page_headers, follow_redirects=True, timeout=20
+                ) as hx:
+                    page_resp = await hx.get(f"https://www.tiktok.com/@{username}/live")
+                raw = page_resp.content
+                # TikTok always sends gzip regardless of Accept-Encoding — decompress
+                # manually.  zlib with wbits=47 handles both gzip and zlib formats.
+                try:
+                    html = zlib.decompress(raw, 15 + 32).decode("utf-8", errors="ignore")
+                except Exception:
+                    html = raw.decode("utf-8", errors="ignore")
+                for pat in [
+                    r'"roomId"\s*:\s*"(\d+)"',
+                    r'"room_id"\s*:\s*"(\d+)"',
+                    r'"liveRoomId"\s*:\s*"(\d+)"',
+                    r'"RoomId"\s*:\s*"(\d+)"',
+                ]:
+                    m = re.search(pat, html)
+                    if m and m.group(1) != "0":
+                        room_id = m.group(1)
+                        print(f"[TikTok] {unique_id} found room_id={room_id} via page scrape")
+                        break
+            except Exception as e:
+                print(f"[TikTok] page scrape failed for {unique_id}: {e}")
 
         if not room_id:
             print(f"[TikTok] No room_id found for {unique_id} — not live")
             return False, None
 
-        print(f"[TikTok] {unique_id} found room_id={room_id}")
+        print(f"[TikTok] {unique_id} found room_id={room_id} — confirming live status")
 
-        # Step 2: Confirm live via check_alive endpoint
-        check_url = f"https://webcast.tiktok.com/webcast/room/check_alive/?aid=1988&room_ids={room_id}"
-        async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=10) as hx:
-            resp2 = await hx.get(check_url)
-        data = resp2.json()
-        entries = data.get("data") or []
+        # ── Confirm via check_alive ───────────────────────────────────────────
+        async with httpx.AsyncClient(
+            headers=web_headers, follow_redirects=True, timeout=10
+        ) as hx:
+            alive_resp = await hx.get(
+                f"https://webcast.tiktok.com/webcast/room/check_alive/"
+                f"?aid=1988&room_ids={room_id}"
+            )
+        alive_data = alive_resp.json()
+        entries = alive_data.get("data") or []
         is_live = any(
             e.get("alive")
             for e in entries
@@ -1166,27 +1241,28 @@ async def _check_tiktok_live(unique_id: str) -> tuple[bool, dict | None]:
             print(f"[TikTok] {unique_id} room {room_id} not alive per check_alive")
             return False, None
 
-        # Step 3: Best-effort fetch of title / viewer count
+        # ── Fetch stream details (title, viewers) ─────────────────────────────
         room_info: dict = {}
         try:
-            webcast_url = "https://webcast.tiktok.com/webcast/room/info/"
-            params = {"aid": "1988", "room_id": str(room_id)}
-            async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=10) as hx:
-                info_resp = await hx.get(webcast_url, params=params)
-            info_data = info_resp.json()
-            room_info = info_data.get("data") or {}
+            async with httpx.AsyncClient(
+                headers=web_headers, follow_redirects=True, timeout=10
+            ) as hx:
+                info_resp = await hx.get(
+                    "https://webcast.tiktok.com/webcast/room/info/",
+                    params={"aid": "1988", "room_id": str(room_id)},
+                )
+            room_info = info_resp.json().get("data") or {}
         except Exception:
-            pass  # title/viewers are optional — notification will still fire
+            pass  # title/viewers optional — notification fires regardless
 
-        # Inject avatar URL so the notification embed can use it
-        if _tiktok_avatar_cache.get("url"):
-            room_info["_avatar_url"] = _tiktok_avatar_cache["url"]
+        if avatar_url:
+            room_info["_avatar_url"] = avatar_url
 
         return True, room_info or None
 
     except Exception as e:
         print(f"[TikTok] _check_tiktok_live error for {unique_id}: {e}")
-        raise  # Let the monitor loop handle — don't treat errors as "not live"
+        raise
 
 
 async def _tiktok_monitor_loop() -> None:
