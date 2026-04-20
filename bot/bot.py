@@ -11,6 +11,7 @@ import time
 
 import aiohttp
 import httpx
+import yt_dlp
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
@@ -7597,6 +7598,360 @@ async def cmd_shoplist(interaction: discord.Interaction) -> None:
     await _send(embeds=[section_aug] + aug_embeds)
 
     await interaction.followup.send(f"✅ Price list posted in {ch.mention}!", ephemeral=True)
+
+
+# ---------------------------------------------------------------------------
+# Music System — Richie's Syndicate only
+# ---------------------------------------------------------------------------
+
+MUSIC_GUILD_ID = 1476769778948509861
+
+_music_queues:  dict[int, list[dict]]              = {}
+_music_current: dict[int, dict | None]             = {}
+_music_volume:  dict[int, float]                   = {}
+_music_vc:      dict[int, discord.VoiceClient]     = {}
+
+_YTDL_OPTS = {
+    "format": "bestaudio/best",
+    "noplaylist": True,
+    "quiet": True,
+    "no_warnings": True,
+    "source_address": "0.0.0.0",
+}
+
+_FFMPEG_OPTS = {
+    "before_options": (
+        "-reconnect 1 -reconnect_streamed 1 "
+        "-reconnect_delay_max 5 -nostdin"
+    ),
+    "options": "-vn",
+}
+
+
+async def _music_fetch(query: str) -> dict | None:
+    """Resolve a search query or URL into a yt-dlp info dict (audio URL + metadata)."""
+    loop = asyncio.get_event_loop()
+
+    if "soundcloud.com/" in query:
+        search = query
+    elif "youtube.com/" in query or "youtu.be/" in query:
+        search = query
+    elif query.lower().startswith("sc:"):
+        search = "scsearch1:" + query[3:].strip()
+    else:
+        search = "ytsearch1:" + query
+
+    def _run():
+        with yt_dlp.YoutubeDL(_YTDL_OPTS) as ydl:
+            info = ydl.extract_info(search, download=False)
+            if "entries" in (info or {}):
+                info = info["entries"][0]
+            return info
+
+    try:
+        return await loop.run_in_executor(None, _run)
+    except Exception as e:
+        print(f"[Music] fetch error: {e}")
+        return None
+
+
+def _music_fmt_duration(seconds: int | None) -> str:
+    if not seconds:
+        return "?"
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _music_after(guild_id: int, error: Exception | None) -> None:
+    if error:
+        print(f"[Music] playback error guild {guild_id}: {error}")
+    asyncio.run_coroutine_threadsafe(_music_advance(guild_id), bot.loop)
+
+
+async def _music_advance(guild_id: int) -> None:
+    """Pop the next track from the queue and start playing it."""
+    vc = _music_vc.get(guild_id)
+    if not vc or not vc.is_connected():
+        _music_current[guild_id] = None
+        return
+
+    queue = _music_queues.get(guild_id, [])
+    if not queue:
+        _music_current[guild_id] = None
+        return
+
+    track = queue.pop(0)
+    _music_queues[guild_id] = queue
+    _music_current[guild_id] = track
+
+    volume = _music_volume.get(guild_id, 0.5)
+    source = discord.PCMVolumeTransformer(
+        discord.FFmpegPCMAudio(track["url"], **_FFMPEG_OPTS),
+        volume=volume,
+    )
+    vc.play(source, after=lambda e: _music_after(guild_id, e))
+    print(f"[Music] Now playing in {guild_id}: {track['title']}")
+
+
+async def _music_ensure_vc(interaction: discord.Interaction) -> discord.VoiceClient | None:
+    """Join or return existing voice client for the interaction's voice channel."""
+    guild_id = interaction.guild_id
+    member = interaction.user
+    if not isinstance(member, discord.Member) or not member.voice or not member.voice.channel:
+        await interaction.followup.send("You need to be in a voice channel first.", ephemeral=True)
+        return None
+
+    vc = _music_vc.get(guild_id)
+    target_channel = member.voice.channel
+
+    if vc and vc.is_connected():
+        if vc.channel != target_channel:
+            await vc.move_to(target_channel)
+    else:
+        try:
+            vc = await target_channel.connect()
+        except Exception as e:
+            await interaction.followup.send(f"Could not join your channel: {e}", ephemeral=True)
+            return None
+        _music_vc[guild_id] = vc
+
+    return vc
+
+
+def _music_guild_check(interaction: discord.Interaction) -> bool:
+    return interaction.guild_id == MUSIC_GUILD_ID
+
+
+@tree.command(
+    name="play",
+    description="Search and play a song from YouTube or SoundCloud (prefix sc: for SoundCloud)",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+@app_commands.describe(query="Song name, YouTube/SoundCloud link, or 'sc: <song>' for SoundCloud")
+async def music_play(interaction: discord.Interaction, query: str) -> None:
+    await interaction.response.defer()
+
+    vc = await _music_ensure_vc(interaction)
+    if vc is None:
+        return
+
+    guild_id = interaction.guild_id
+
+    loading = discord.Embed(
+        description=f"🔍 Searching for **{query}**…",
+        color=discord.Color.blurple(),
+    )
+    msg = await interaction.followup.send(embed=loading)
+
+    track = await _music_fetch(query)
+    if not track:
+        await msg.edit(embed=discord.Embed(
+            description="❌ Couldn't find anything for that search. Try a different query.",
+            color=discord.Color.red(),
+        ))
+        return
+
+    entry = {
+        "title":       track.get("title", "Unknown"),
+        "url":         track.get("url") or track.get("formats", [{}])[0].get("url", ""),
+        "webpage_url": track.get("webpage_url", ""),
+        "duration":    track.get("duration"),
+        "thumbnail":   track.get("thumbnail", ""),
+        "requester":   interaction.user.display_name,
+        "uploader":    track.get("uploader", ""),
+    }
+
+    queue = _music_queues.setdefault(guild_id, [])
+
+    if vc.is_playing() or vc.is_paused():
+        queue.append(entry)
+        embed = discord.Embed(
+            description=(
+                f"**[{entry['title']}]({entry['webpage_url']})**\n"
+                f"⏱ Duration: `{_music_fmt_duration(entry['duration'])}` "
+                f"· Position: **#{len(queue)}** in queue"
+            ),
+            color=discord.Color.blurple(),
+        )
+        embed.set_author(name="Added to queue 🎵")
+        if entry["thumbnail"]:
+            embed.set_thumbnail(url=entry["thumbnail"])
+        await msg.edit(embed=embed)
+    else:
+        _music_current[guild_id] = entry
+        volume = _music_volume.get(guild_id, 0.5)
+        source = discord.PCMVolumeTransformer(
+            discord.FFmpegPCMAudio(entry["url"], **_FFMPEG_OPTS),
+            volume=volume,
+        )
+        vc.play(source, after=lambda e: _music_after(guild_id, e))
+        embed = discord.Embed(
+            description=(
+                f"**[{entry['title']}]({entry['webpage_url']})**\n"
+                f"⏱ Duration: `{_music_fmt_duration(entry['duration'])}`"
+            ),
+            color=discord.Color.green(),
+        )
+        embed.set_author(name="Now playing 🎶")
+        if entry["thumbnail"]:
+            embed.set_thumbnail(url=entry["thumbnail"])
+        embed.set_footer(text=f"Requested by {entry['requester']}")
+        await msg.edit(embed=embed)
+
+
+@tree.command(
+    name="skip",
+    description="Skip the current song",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_skip(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    vc = _music_vc.get(guild_id)
+    if not vc or not vc.is_playing():
+        await interaction.response.send_message("Nothing is playing right now.", ephemeral=True)
+        return
+    vc.stop()
+    await interaction.response.send_message("⏭ Skipped!", ephemeral=True)
+
+
+@tree.command(
+    name="pause",
+    description="Pause the current song",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_pause(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    vc = _music_vc.get(guild_id)
+    if not vc or not vc.is_playing():
+        await interaction.response.send_message("Nothing is playing.", ephemeral=True)
+        return
+    vc.pause()
+    await interaction.response.send_message("⏸ Paused.", ephemeral=True)
+
+
+@tree.command(
+    name="resume",
+    description="Resume a paused song",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_resume(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    vc = _music_vc.get(guild_id)
+    if not vc or not vc.is_paused():
+        await interaction.response.send_message("Nothing is paused.", ephemeral=True)
+        return
+    vc.resume()
+    await interaction.response.send_message("▶️ Resumed.", ephemeral=True)
+
+
+@tree.command(
+    name="stop",
+    description="Stop music, clear the queue, and leave the voice channel",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_stop(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    vc = _music_vc.pop(guild_id, None)
+    _music_queues.pop(guild_id, None)
+    _music_current.pop(guild_id, None)
+    if vc and vc.is_connected():
+        await vc.disconnect()
+    await interaction.response.send_message("⏹ Stopped and left the voice channel.", ephemeral=True)
+
+
+@tree.command(
+    name="leave",
+    description="Leave the voice channel",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_leave(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    vc = _music_vc.pop(guild_id, None)
+    if vc and vc.is_connected():
+        vc.stop()
+        await vc.disconnect()
+    _music_queues.pop(guild_id, None)
+    _music_current.pop(guild_id, None)
+    await interaction.response.send_message("👋 Left the voice channel.", ephemeral=True)
+
+
+@tree.command(
+    name="queue",
+    description="Show the current music queue",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_queue(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    current = _music_current.get(guild_id)
+    queue   = _music_queues.get(guild_id, [])
+
+    embed = discord.Embed(title="🎵 Music Queue", color=discord.Color.blurple())
+
+    if current:
+        embed.add_field(
+            name="▶️ Now Playing",
+            value=f"[{current['title']}]({current['webpage_url']}) `{_music_fmt_duration(current['duration'])}`",
+            inline=False,
+        )
+    else:
+        embed.add_field(name="▶️ Now Playing", value="Nothing", inline=False)
+
+    if queue:
+        lines = []
+        for i, t in enumerate(queue[:15], 1):
+            lines.append(f"`{i}.` [{t['title']}]({t['webpage_url']}) `{_music_fmt_duration(t['duration'])}`")
+        if len(queue) > 15:
+            lines.append(f"*…and {len(queue) - 15} more*")
+        embed.add_field(name="Up Next", value="\n".join(lines), inline=False)
+    else:
+        embed.add_field(name="Up Next", value="Queue is empty", inline=False)
+
+    await interaction.response.send_message(embed=embed)
+
+
+@tree.command(
+    name="nowplaying",
+    description="Show details about the current song",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+async def music_nowplaying(interaction: discord.Interaction) -> None:
+    guild_id = interaction.guild_id
+    current  = _music_current.get(guild_id)
+    if not current:
+        await interaction.response.send_message("Nothing is playing right now.", ephemeral=True)
+        return
+    embed = discord.Embed(
+        title="🎶 Now Playing",
+        description=f"**[{current['title']}]({current['webpage_url']})**",
+        color=discord.Color.green(),
+    )
+    embed.add_field(name="Duration", value=f"`{_music_fmt_duration(current['duration'])}`", inline=True)
+    if current.get("uploader"):
+        embed.add_field(name="Artist", value=current["uploader"], inline=True)
+    embed.add_field(name="Requested by", value=current["requester"], inline=True)
+    if current.get("thumbnail"):
+        embed.set_thumbnail(url=current["thumbnail"])
+    await interaction.response.send_message(embed=embed)
+
+
+@tree.command(
+    name="volume",
+    description="Set the music volume (1–200)",
+    guild=discord.Object(id=MUSIC_GUILD_ID),
+)
+@app_commands.describe(level="Volume level from 1 to 200 (100 = normal)")
+async def music_volume(interaction: discord.Interaction, level: int) -> None:
+    if level < 1 or level > 200:
+        await interaction.response.send_message("Volume must be between 1 and 200.", ephemeral=True)
+        return
+    guild_id = interaction.guild_id
+    vol = level / 100.0
+    _music_volume[guild_id] = vol
+    vc = _music_vc.get(guild_id)
+    if vc and vc.source and isinstance(vc.source, discord.PCMVolumeTransformer):
+        vc.source.volume = vol
+    await interaction.response.send_message(f"🔊 Volume set to **{level}%**.", ephemeral=True)
 
 
 # ---------------------------------------------------------------------------
