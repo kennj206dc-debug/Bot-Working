@@ -1,0 +1,8 @@
+[phases.setup]
+nixPkgs = ["ffmpeg", "libopus", "python312"]
+
+[phases.install]
+cmds = ["pip install -r bot/requirements.txt"]
+
+[start]
+cmd = "python bot/bot.py"
