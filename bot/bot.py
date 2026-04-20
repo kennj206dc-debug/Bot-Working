@@ -1313,22 +1313,30 @@ async def _tiktok_monitor_loop() -> None:
                     if isinstance(channel, discord.TextChannel):
                         stream_title = ""
                         viewers = 0
-                        avatar_url = None
+                        thumbnail_url = ""
                         if room_info:
                             stream_title = (room_info.get("title") or "").strip()
                             viewers = room_info.get("user_count", 0)
-                            avatar_url = room_info.get("_avatar_url") or None
+                            # Try cover image first, fall back to avatar
+                            cover = room_info.get("cover") or {}
+                            cover_urls = cover.get("url_list") or []
+                            thumbnail_url = (
+                                cover_urls[0]
+                                if cover_urls
+                                else cover.get("url", "")
+                                or room_info.get("_avatar_url", "")
+                            )
 
                         profile_url = f"https://www.tiktok.com/{uid}/live"
                         tiktok_icon = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web_login_static/tiktok/webapp/main/webapp-desktop/8152cef44f4d664f67.png"
 
                         embed = discord.Embed(
                             description=(
-                                f"## 🔴  {stream_title or 'Live Now!'}\n"
+                                f"## 🟢  {stream_title or 'Live Now!'}\n"
                                 f"**{display}** is live on TikTok — come watch!\n\n"
-                                f"[**➜ Join the stream**]({profile_url})"
+                                f"[**➜ Watch the stream**]({profile_url})"
                             ),
-                            color=discord.Color.from_rgb(254, 44, 85),
+                            color=discord.Color.from_rgb(83, 252, 31),
                             timestamp=discord.utils.utcnow(),
                         )
                         embed.set_author(
@@ -1336,15 +1344,15 @@ async def _tiktok_monitor_loop() -> None:
                             url=profile_url,
                             icon_url=tiktok_icon,
                         )
-                        if avatar_url:
-                            embed.set_image(url=avatar_url)
-                        embed.add_field(name="🔴 Status", value="**Live**", inline=True)
+                        if thumbnail_url:
+                            embed.set_image(url=thumbnail_url)
+                        embed.add_field(name="🟢 Status", value="**Live**", inline=True)
                         if viewers:
                             embed.add_field(name="👥 Viewers", value=f"**{viewers:,}**", inline=True)
                         embed.set_footer(text="TikTok Live • Rep Bot", icon_url=tiktok_icon)
 
                         await channel.send(
-                            content=f"🔴 @everyone Watch **{display}** live on TikTok! → {profile_url}",
+                            content=f"🟢 @everyone Watch **{display}** live on TikTok! → {profile_url}",
                             embed=embed,
                             allowed_mentions=discord.AllowedMentions(everyone=True),
                         )
@@ -3989,18 +3997,18 @@ async def golive(
         tiktok_icon  = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web_login_static/tiktok/webapp/main/webapp-desktop/8152cef44f4d664f67.png"
         embed = discord.Embed(
             description=(
-                f"## 🔴  {stream_title}\n"
+                f"## 🟢  {stream_title}\n"
                 f"**{account_clean}** is live on TikTok — come watch!\n\n"
-                f"[**➜ Join the stream**]({profile_url})"
+                f"[**➜ Watch the stream**]({profile_url})"
             ),
-            color=0xFE2C55,
+            color=discord.Color.from_rgb(83, 252, 31),
             timestamp=discord.utils.utcnow(),
         )
         embed.set_author(name=f"{account_clean} is live on TikTok!", icon_url=tiktok_icon, url=profile_url)
-        embed.add_field(name="🔴 Status", value="**Live**", inline=True)
+        embed.add_field(name="🟢 Status", value="**Live**", inline=True)
         embed.set_footer(text="TikTok Live • Rep Bot", icon_url=tiktok_icon)
         await channel.send(
-            content=f"🔴 @everyone Watch **{account_clean}** live on TikTok! → {profile_url}",
+            content=f"🟢 @everyone Watch **{account_clean}** live on TikTok! → {profile_url}",
             embed=embed,
             allowed_mentions=discord.AllowedMentions(everyone=True),
         )
@@ -4068,18 +4076,18 @@ async def testlivenotif(interaction: discord.Interaction) -> None:
     profile_url = "https://www.tiktok.com/@richiessyndicate/live"
     embed = discord.Embed(
         description=(
-            "## 🔴  Live Now!\n"
+            "## 🟢  Live Now!\n"
             "**richiessyndicate** is live on TikTok — come watch!\n\n"
-            f"[**➜ Join the stream**]({profile_url})"
+            f"[**➜ Watch the stream**]({profile_url})"
         ),
-        color=discord.Color.from_rgb(254, 44, 85),
+        color=discord.Color.from_rgb(83, 252, 31),
         timestamp=discord.utils.utcnow(),
     )
     embed.set_author(name="richiessyndicate is live on TikTok!", url=profile_url, icon_url=tiktok_icon)
-    embed.add_field(name="🔴 Status", value="**Live**", inline=True)
+    embed.add_field(name="🟢 Status", value="**Live**", inline=True)
     embed.set_footer(text="TikTok Live • Rep Bot", icon_url=tiktok_icon)
     await channel.send(
-        content=f"🔴 @everyone Watch **richiessyndicate** live on TikTok! → {profile_url}",
+        content=f"🟢 @everyone Watch **richiessyndicate** live on TikTok! → {profile_url}",
         embed=embed,
         allowed_mentions=discord.AllowedMentions(everyone=True),
     )
