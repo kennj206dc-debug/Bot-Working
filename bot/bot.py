@@ -7708,15 +7708,37 @@ async def _music_ensure_vc(interaction: discord.Interaction) -> discord.VoiceCli
     if vc and vc.is_connected():
         if vc.channel != target_channel:
             await vc.move_to(target_channel)
-    else:
-        try:
-            vc = await target_channel.connect()
-        except Exception as e:
-            await interaction.followup.send(f"Could not join your channel: {e}", ephemeral=True)
-            return None
-        _music_vc[guild_id] = vc
+        return vc
 
-    return vc
+    # Try up to 3 times — the first UDP handshake often times out on Replit
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            print(f"[Music] Connecting to voice channel (attempt {attempt}/3)…")
+            vc = await target_channel.connect(timeout=60.0, self_deaf=True, reconnect=True)
+            _music_vc[guild_id] = vc
+            print(f"[Music] Connected on attempt {attempt}.")
+            return vc
+        except Exception as e:
+            last_err = e
+            print(f"[Music] Voice connect attempt {attempt} failed: {e}")
+            # Clean up any partial state before retrying
+            try:
+                existing = target_channel.guild.voice_client
+                if existing:
+                    await existing.disconnect(force=True)
+            except Exception:
+                pass
+            if attempt < 3:
+                await asyncio.sleep(3)
+
+    await interaction.followup.send(
+        "❌ Couldn't connect to your voice channel after 3 attempts. "
+        "Make sure the bot has **Connect** and **Speak** permissions in that channel, "
+        "then try again.",
+        ephemeral=True,
+    )
+    return None
 
 
 def _music_guild_check(interaction: discord.Interaction) -> bool:
