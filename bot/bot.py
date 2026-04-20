@@ -7726,8 +7726,8 @@ def _music_guild_check(interaction: discord.Interaction) -> bool:
 @tree.command(
     name="play",
     description="Search and play a song from YouTube or SoundCloud (prefix sc: for SoundCloud)",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 @app_commands.describe(query="Song name, YouTube/SoundCloud link, or 'sc: <song>' for SoundCloud")
 async def music_play(interaction: discord.Interaction, query: str) -> None:
     await interaction.response.defer()
@@ -7803,8 +7803,8 @@ async def music_play(interaction: discord.Interaction, query: str) -> None:
 @tree.command(
     name="skip",
     description="Skip the current song",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_skip(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     vc = _music_vc.get(guild_id)
@@ -7818,8 +7818,8 @@ async def music_skip(interaction: discord.Interaction) -> None:
 @tree.command(
     name="pause",
     description="Pause the current song",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_pause(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     vc = _music_vc.get(guild_id)
@@ -7833,8 +7833,8 @@ async def music_pause(interaction: discord.Interaction) -> None:
 @tree.command(
     name="resume",
     description="Resume a paused song",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_resume(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     vc = _music_vc.get(guild_id)
@@ -7848,8 +7848,8 @@ async def music_resume(interaction: discord.Interaction) -> None:
 @tree.command(
     name="stop",
     description="Stop music, clear the queue, and leave the voice channel",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_stop(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     vc = _music_vc.pop(guild_id, None)
@@ -7863,8 +7863,8 @@ async def music_stop(interaction: discord.Interaction) -> None:
 @tree.command(
     name="leave",
     description="Leave the voice channel",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_leave(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     vc = _music_vc.pop(guild_id, None)
@@ -7879,8 +7879,8 @@ async def music_leave(interaction: discord.Interaction) -> None:
 @tree.command(
     name="queue",
     description="Show the current music queue",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_queue(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     current = _music_current.get(guild_id)
@@ -7913,8 +7913,8 @@ async def music_queue(interaction: discord.Interaction) -> None:
 @tree.command(
     name="nowplaying",
     description="Show details about the current song",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 async def music_nowplaying(interaction: discord.Interaction) -> None:
     guild_id = interaction.guild_id
     current  = _music_current.get(guild_id)
@@ -7938,8 +7938,8 @@ async def music_nowplaying(interaction: discord.Interaction) -> None:
 @tree.command(
     name="volume",
     description="Set the music volume (1–200)",
-    guild=discord.Object(id=MUSIC_GUILD_ID),
 )
+@app_commands.guilds(discord.Object(id=1476769778948509861), discord.Object(id=1487218537796731103))
 @app_commands.describe(level="Volume level from 1 to 200 (100 = normal)")
 async def music_volume(interaction: discord.Interaction, level: int) -> None:
     if level < 1 or level > 200:
