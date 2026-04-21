@@ -4412,6 +4412,7 @@ async def sendrules(interaction: discord.Interaction) -> None:
             "🎯 **Happy hunting!**\n"
             "Post your buy requests clearly and let staff help you get what you need.\n"
             "Let's keep this server clean and focused on buyers.\n\n"
+            "📌 Head to <#1487456706521731082> to post your buy requests!\n\n"
             "— *Server Staff*"
         ),
         inline=False,
