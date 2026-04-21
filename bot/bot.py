@@ -4327,7 +4327,7 @@ async def sendrules(interaction: discord.Interaction) -> None:
         name="2️⃣  Buying Rules  *(Core of the Server)*",
         value=(
             "• Only **buy requests** are allowed — post what you want, your budget, and details.\n"
-            "• Use the correct channels only (<#1487457404462436474>, <#1487457404462436474>, etc.).\n"
+            "• Use the correct channels only (<#1487457404462436474>, <#1488953233392144605>, etc.).\n"
             "• Be **clear and specific**: item name, quantity, max budget.\n"
             "• Once purchased, edit your post to say `Bought / Closed` or delete it.\n"
             "• Do **not** reply to other buy posts trying to offer or sell.\n"
