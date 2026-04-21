@@ -4279,6 +4279,151 @@ async def liambank(interaction: discord.Interaction) -> None:
     ))
 
 
+@tree.command(name="sendrules", description="Post the official rules embed to the rules channel")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guilds(discord.Object(id=1487218537796731103))
+async def sendrules(interaction: discord.Interaction) -> None:
+    """Admin-only: posts the ArcSellingServer rules embeds to the rules channel."""
+    await interaction.response.defer(ephemeral=True)
+
+    rules_channel_id = 1487773881812127806
+    guild = interaction.guild
+    assert guild is not None
+
+    channel = guild.get_channel(rules_channel_id)
+    if channel is None or not isinstance(channel, discord.TextChannel):
+        await interaction.followup.send("❌ Rules channel not found.", ephemeral=True)
+        return
+
+    # --- Embed 1: Header / intro ---
+    header = discord.Embed(
+        title="📋  ArcSellingServer – Official Rules",
+        description=(
+            "**Welcome to ArcSellingServer!** 🎮\n\n"
+            "This is a dedicated **buying-only** community for **ARC Raiders**.\n"
+            "Buyers can post what they are looking to purchase — gear, blueprints, resources, accounts, services, and more.\n\n"
+            "🔒 **Staff are the only ones who sell items and services in this server.**\n"
+            "Members are **not allowed** to sell, offer, or trade anything. This server is strictly for **buy requests only**.\n\n"
+            "*By joining and staying in this server, you agree to follow these rules.\n"
+            "Breaking them may result in a warning, mute, kick, or permanent ban.*"
+        ),
+        color=0xE84545,
+    )
+    header.set_footer(text="ArcSellingServer  •  Official Rules")
+
+    # --- Embed 2: Rules 1–5 ---
+    rules_a = discord.Embed(color=0xE84545)
+    rules_a.add_field(
+        name="1️⃣  Be Respectful & Mature",
+        value=(
+            "• Treat every member with respect — no toxicity, harassment, insults, or drama.\n"
+            "• No hate speech, discrimination, racism, sexism, or bigotry.\n"
+            "• Keep politics, religion, and sensitive topics out of the server.\n"
+            "• Handle disputes privately with staff — never publicly."
+        ),
+        inline=False,
+    )
+    rules_a.add_field(
+        name="2️⃣  Buying Rules  *(Core of the Server)*",
+        value=(
+            "• Only **buy requests** are allowed — post what you want, your budget, and details.\n"
+            "• Use the correct channels only (`#buying-gear`, `#buying-blueprints`, etc.).\n"
+            "• Be **clear and specific**: item name, quantity, max budget.\n"
+            "• Once purchased, edit your post to say `Bought / Closed` or delete it.\n"
+            "• Do **not** reply to other buy posts trying to offer or sell.\n"
+            "• No begging, spamming the same request, or pressuring others."
+        ),
+        inline=False,
+    )
+    rules_a.add_field(
+        name="3️⃣  No Selling or Offering by Members",
+        value=(
+            "• Selling, offering, trading, or advertising anything is **strictly forbidden**.\n"
+            "• Posts like `WTS`, `Selling`, `I have…` will be **deleted immediately**.\n"
+            "• Repeated attempts to sell will result in a **ban**."
+        ),
+        inline=False,
+    )
+    rules_a.add_field(
+        name="4️⃣  No Scamming or Malicious Behavior",
+        value=(
+            "• Scamming or attempting to scam = **permanent ban with no appeal**.\n"
+            "• Report suspicious activity to staff immediately with evidence."
+        ),
+        inline=False,
+    )
+    rules_a.add_field(
+        name="5️⃣  No Spam or Flooding",
+        value=(
+            "• No spam, emoji floods, caps abuse, or repetitive buy posts.\n"
+            "• No advertising other servers, websites, or unrelated content.\n"
+            "• One buy post per item type at a time — don't flood channels."
+        ),
+        inline=False,
+    )
+
+    # --- Embed 3: Rules 6–10 + sign-off ---
+    rules_b = discord.Embed(color=0xE84545)
+    rules_b.add_field(
+        name="6️⃣  Nicknames & Profiles",
+        value=(
+            "• Use a clear, readable nickname — no blank names, excessive symbols, or offensive usernames.\n"
+            "• Profiles and avatars must not contain NSFW or hateful content."
+        ),
+        inline=False,
+    )
+    rules_b.add_field(
+        name="7️⃣  NSFW & Inappropriate Content",
+        value=(
+            "• Keep the server **SFW**. No porn, gore, explicit images, or sexual discussions.\n"
+            "• Mild swearing is allowed — excessive or targeted profanity is not."
+        ),
+        inline=False,
+    )
+    rules_b.add_field(
+        name="8️⃣  Voice Channels",
+        value=(
+            "• Be respectful in voice chats. No mic spam, earrape, or disruptive behaviour.\n"
+            "• Voice channels are for friendly discussion only."
+        ),
+        inline=False,
+    )
+    rules_b.add_field(
+        name="9️⃣  Staff & Moderation",
+        value=(
+            "• Respect all staff — Mods, Admins, Owners.\n"
+            "• Do not ping staff unnecessarily. Use the ticket channel for assistance.\n"
+            "• Report rule-breaking (especially selling attempts) **privately** to staff."
+        ),
+        inline=False,
+    )
+    rules_b.add_field(
+        name="🔟  Appeals & Final Notes",
+        value=(
+            "• Bans are usually final, but you may appeal **once** via ticket with a polite explanation.\n"
+            "• Rules can be updated at any time — check this channel regularly.\n"
+            "• **Main rule:** Use common sense. If something feels wrong, don't do it."
+        ),
+        inline=False,
+    )
+    rules_b.add_field(
+        name="\u200b",
+        value=(
+            "🎯 **Happy hunting!**\n"
+            "Post your buy requests clearly and let staff help you get what you need.\n"
+            "Let's keep this server clean and focused on buyers.\n\n"
+            "— *Server Staff*"
+        ),
+        inline=False,
+    )
+    rules_b.set_footer(text="Breaking rules may result in a warning, mute, kick, or permanent ban.")
+
+    await channel.send(embed=header)
+    await channel.send(embed=rules_a)
+    await channel.send(embed=rules_b)
+    await interaction.followup.send(f"✅ Rules posted to <#{rules_channel_id}>!", ephemeral=True)
+
+
 class _PaymentModal(discord.ui.Modal):
     """Shared modal for payment commands — lets staff add a custom message."""
 
