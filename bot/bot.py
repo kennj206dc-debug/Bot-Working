@@ -4563,14 +4563,15 @@ _SHOP_HOURS: list[tuple[str, str, str]] = [
 ]
 
 
+# Stores (channel_id, message_id) of the last /openshop post so /closeshop can delete it
+_shop_open_message: dict[int, tuple[int, int]] = {}   # guild_id -> (channel_id, msg_id)
+
+
 def _shop_schedule_field() -> str:
     """Return a formatted schedule string for embeds."""
-    import datetime
-    today_name = datetime.datetime.utcnow().strftime("%A")
     lines = []
     for day, open_t, close_t in _SHOP_HOURS:
-        marker = "▶ " if day == today_name else "    "
-        lines.append(f"{marker}**{day:<10}** {open_t} – {close_t}")
+        lines.append(f"**{day}** {open_t} – {close_t}")
     return "\n".join(lines)
 
 
@@ -4645,6 +4646,9 @@ async def openshop(interaction: discord.Interaction) -> None:
         embed=embed,
         allowed_mentions=discord.AllowedMentions(everyone=True),
     )
+    # Save the message so /closeshop can delete it later
+    msg = await interaction.original_response()
+    _shop_open_message[interaction.guild.id] = (interaction.channel_id, msg.id)  # type: ignore[index]
 
 
 @tree.command(name="closeshop", description="Announce the shop is closed and show hours (Shop Owner only)")
@@ -4657,6 +4661,19 @@ async def closeshop(interaction: discord.Interaction) -> None:
             "You need the **Shop Owner** role to use this command.", ephemeral=True
         )
         return
+
+    # Delete the previous /openshop message if we have one saved
+    saved = _shop_open_message.pop(interaction.guild.id, None)
+    if saved is not None:
+        ch_id, msg_id = saved
+        try:
+            ch = interaction.guild.get_channel(ch_id)
+            if isinstance(ch, discord.TextChannel):
+                old_msg = await ch.fetch_message(msg_id)
+                await old_msg.delete()
+        except Exception:
+            pass  # Already deleted or no longer accessible — continue anyway
+
     embed = _build_shop_closed_embed()
     await interaction.response.send_message(
         content="🔴 @everyone The shop is now **closed**. See you next time!",
