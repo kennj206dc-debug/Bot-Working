@@ -8136,6 +8136,161 @@ async def music_volume(interaction: discord.Interaction, level: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+# ARC Raiders map events  (/arcevents)
+# ---------------------------------------------------------------------------
+
+_ARC_API = "https://arctracker.io/api/map-events"
+_ARC_SITE = "https://arctracker.io/en/map-events"
+_ARC_HEADERS = {
+    "User-Agent": "Mozilla/5.0",
+    "Referer": "https://arctracker.io/en/map-events",
+}
+_MAP_IMAGES: dict[str, str] = {
+    "dam-battleground": "https://cdn.arctracker.io/maps/dam_battleground_hero.png",
+    "the-spaceport":    "https://cdn.arctracker.io/maps/spaceport_hero.png",
+    "buried-city":      "https://cdn.arctracker.io/maps/buried_city_hero.png",
+    "blue-gate":        "https://cdn.arctracker.io/maps/bluegate_hero.png",
+    "stella-montis":    "https://cdn.arctracker.io/maps/stella_montis_hero.png",
+}
+_ARC_MAJOR_COLOR = 0xFFB800   # gold  – major events
+_ARC_MINOR_COLOR = 0x3B82F6   # blue  – minor events
+
+
+async def _fetch_arc_events() -> dict | None:
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(_ARC_API, headers=_ARC_HEADERS, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status != 200:
+                    return None
+                return await r.json()
+    except Exception as e:
+        print(f"[ArcEvents] fetch error: {e}")
+        return None
+
+
+def _arc_ends_in(current_hour: int) -> tuple[str, str]:
+    """Return ('Ends in X min', 'HH:MM AM/PM') for the current event window."""
+    import datetime
+    now = datetime.datetime.utcnow()
+    next_hour = now.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1)
+    mins_left = int((next_hour - now).total_seconds() / 60)
+    time_str = next_hour.strftime("%-I:%M %p").replace("AM", "AM").replace("PM", "PM")
+    return f"Ends in {mins_left} min", time_str
+
+
+def _arc_time_label(hour: int, current_hour: int) -> str:
+    """Return 'HH:MM AM (in X hours)' for a future hour."""
+    import datetime
+    now = datetime.datetime.utcnow()
+    next_hour_dt = now.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1)
+    hours_ahead = (hour - current_hour) % 24
+    if hours_ahead == 0:
+        hours_ahead = 24
+    target_dt = next_hour_dt + datetime.timedelta(hours=hours_ahead - 1)
+    time_str = target_dt.strftime("%-I:%M %p")
+    hours_label = "in 1 hour" if hours_ahead == 1 else f"in {hours_ahead} hours"
+    return f"{time_str} ({hours_label})"
+
+
+def _build_arc_embeds(data: dict) -> list[discord.Embed]:
+    embeds: list[discord.Embed] = []
+    current_hour: int = data.get("currentHour", 0)
+    ends_in, ends_time = _arc_ends_in(current_hour)
+
+    # --- Current active events ---
+    for ev in data.get("currentEvents", []):
+        cat = ev.get("eventCategory", "minor")
+        color = _ARC_MAJOR_COLOR if cat == "major" else _ARC_MINOR_COLOR
+        map_id = ev.get("mapId", "")
+        embed = discord.Embed(
+            title=ev.get("eventType", "Unknown Event"),
+            description=(
+                f"**{ev.get('mapName', 'Unknown Map')}**\n"
+                f"{ends_in} • {ends_time}"
+            ),
+            color=color,
+        )
+        icon = ev.get("iconPath")
+        if icon:
+            embed.set_author(name=ev.get("eventType", ""), icon_url=icon)
+        img = _MAP_IMAGES.get(map_id)
+        if img:
+            embed.set_thumbnail(url=img)
+        embeds.append(embed)
+
+    # --- Upcoming events ---
+    upcoming = data.get("upcomingEvents", [])
+    if upcoming:
+        # Group by hour
+        by_hour: dict[int, list[dict]] = {}
+        for ev in upcoming:
+            h = ev["hour"]
+            by_hour.setdefault(h, []).append(ev)
+
+        lines: list[str] = []
+        for h in sorted(by_hour.keys()):
+            time_label = _arc_time_label(h, current_hour)
+            for ev in by_hour[h]:
+                lines.append(f"`{time_label}` — **{ev['mapName']}**: {ev['eventType']}")
+
+        # Split into chunks of ≤10 per embed to avoid 4096-char limit
+        chunk_size = 10
+        for i in range(0, len(lines), chunk_size):
+            chunk = lines[i:i + chunk_size]
+            future_embed = discord.Embed(
+                title="📅 Future Events" if i == 0 else "\u200b",
+                description="\n".join(chunk),
+                color=0x2B2D31,
+            )
+            embeds.append(future_embed)
+
+    # Footer on last embed
+    import datetime
+    if embeds:
+        embeds[-1].set_footer(
+            text=f"arctracker.io  •  Auto-updated  •  Today at {datetime.datetime.utcnow().strftime('%-I:%M %p')} UTC"
+        )
+
+    return embeds
+
+
+class _ArcEventsView(discord.ui.View):
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Button(
+            label="Open Map Events",
+            url=_ARC_SITE,
+            style=discord.ButtonStyle.link,
+            emoji="🗺️",
+        ))
+
+    @discord.ui.button(label="Refresh", style=discord.ButtonStyle.primary, emoji="🔄")
+    async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        data = await _fetch_arc_events()
+        if data is None:
+            await interaction.followup.send("❌ Could not reach arctracker.io right now.", ephemeral=True)
+            return
+        embeds = _build_arc_embeds(data)
+        await interaction.edit_original_response(embeds=embeds, view=self)
+
+
+@tree.command(name="arcevents", description="Show current and upcoming ARC Raiders map events")
+@app_commands.guilds(
+    discord.Object(id=1476769778948509861),
+    discord.Object(id=1487218537796731103),
+)
+async def arc_events(interaction: discord.Interaction) -> None:
+    await interaction.response.defer()
+    data = await _fetch_arc_events()
+    if data is None:
+        await interaction.followup.send("❌ Could not reach arctracker.io right now. Try again shortly.", ephemeral=True)
+        return
+    embeds = _build_arc_embeds(data)
+    await interaction.followup.send(embeds=embeds, view=_ArcEventsView())
+
+
+# ---------------------------------------------------------------------------
 # Member counter channels
 # ---------------------------------------------------------------------------
 
