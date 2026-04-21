@@ -4327,7 +4327,7 @@ async def sendrules(interaction: discord.Interaction) -> None:
         name="2️⃣  Buying Rules  *(Core of the Server)*",
         value=(
             "• Only **buy requests** are allowed — post what you want, your budget, and details.\n"
-            "• Use the correct channels only (`#buying-gear`, `#buying-blueprints`, etc.).\n"
+            "• Use the correct channels only (<#1487457404462436474>, <#1487457404462436474>, etc.).\n"
             "• Be **clear and specific**: item name, quantity, max budget.\n"
             "• Once purchased, edit your post to say `Bought / Closed` or delete it.\n"
             "• Do **not** reply to other buy posts trying to offer or sell.\n"
@@ -4417,7 +4417,15 @@ async def sendrules(interaction: discord.Interaction) -> None:
         ),
         inline=False,
     )
-    rules_b.set_footer(text="Breaking rules may result in a warning, mute, kick, or permanent ban.")
+    rules_b.add_field(
+        name="\u200b",
+        value=(
+            "*By joining and staying in this server, you agree to follow these rules.\n"
+            "Breaking them may result in a warning, mute, kick, or permanent ban.*"
+        ),
+        inline=False,
+    )
+    rules_b.set_footer(text="ArcSellingServer  •  Official Rules")
 
     await channel.send(embed=header)
     await channel.send(embed=rules_a)
