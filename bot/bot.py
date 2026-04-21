@@ -906,6 +906,19 @@ TIKTOK_ACCOUNTS = [
      "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
 ]
 
+# Per-guild notification channel map — add entries for any guild that has its own channel
+_TIKTOK_GUILD_CHANNELS: dict[int, int] = {
+    1476769778948509861: TIKTOK_NOTIFICATION_CHANNEL_ID,   # Richie's Syndicate
+    1487218537796731103: _TIKTOK_ARC_CHANNEL_ID,           # ArcSellingServer
+}
+
+def _tiktok_notif_channel(guild_id: int | None) -> discord.TextChannel | None:
+    """Return the correct TikTok notification TextChannel for the given guild."""
+    ch_id = _TIKTOK_GUILD_CHANNELS.get(guild_id or 0, TIKTOK_NOTIFICATION_CHANNEL_ID)
+    ch = bot.get_channel(ch_id)
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
 # Tracks which accounts are currently known to be live
 _tiktok_live_state: dict[str, bool] = {a["unique_id"]: False for a in TIKTOK_ACCOUNTS}
 # Consecutive "not live" polls needed before we accept the stream ended
@@ -4000,8 +4013,8 @@ async def golive(
         return
 
     await interaction.response.defer(ephemeral=True)
-    channel = bot.get_channel(TIKTOK_NOTIFICATION_CHANNEL_ID)
-    if not isinstance(channel, discord.TextChannel):
+    channel = _tiktok_notif_channel(interaction.guild_id)
+    if channel is None:
         await interaction.followup.send("Could not find the notification channel.", ephemeral=True)
         return
 
@@ -4084,8 +4097,8 @@ async def golive(
 @_require(administrator=True)
 async def testlivenotif(interaction: discord.Interaction) -> None:
     await interaction.response.defer(ephemeral=True)
-    channel = interaction.guild.get_channel(TIKTOK_NOTIFICATION_CHANNEL_ID) if interaction.guild else None
-    if channel is None or not isinstance(channel, discord.TextChannel):
+    channel = _tiktok_notif_channel(interaction.guild_id)
+    if channel is None:
         await interaction.followup.send("Could not find the notification channel.", ephemeral=True)
         return
     tiktok_icon = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web_login_static/tiktok/webapp/main/webapp-desktop/8152cef44f4d664f67.png"
