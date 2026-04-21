@@ -4548,6 +4548,123 @@ async def kayrev(interaction: discord.Interaction) -> None:
     ))
 
 
+# ---------------------------------------------------------------------------
+# Shop open / close  (ArcSellingServer only)
+# ---------------------------------------------------------------------------
+
+_SHOP_HOURS: list[tuple[str, str, str]] = [
+    ("Monday",    "11:00 AM", "11:00 PM"),
+    ("Tuesday",   "11:00 AM", "11:00 PM"),
+    ("Wednesday", "11:00 AM", "11:00 PM"),
+    ("Thursday",  "11:00 AM", "11:00 PM"),
+    ("Friday",    "11:00 AM", "11:00 PM"),
+    ("Saturday",  "11:00 AM", "11:00 PM"),
+    ("Sunday",    "11:00 AM", "11:00 PM"),
+]
+
+
+def _shop_schedule_field() -> str:
+    """Return a formatted schedule string for embeds."""
+    import datetime
+    today_name = datetime.datetime.utcnow().strftime("%A")
+    lines = []
+    for day, open_t, close_t in _SHOP_HOURS:
+        marker = "▶ " if day == today_name else "    "
+        lines.append(f"{marker}**{day:<10}** {open_t} – {close_t}")
+    return "\n".join(lines)
+
+
+def _build_shop_open_embed() -> discord.Embed:
+    import datetime
+    now = datetime.datetime.utcnow()
+    today_name = now.strftime("%A")
+    embed = discord.Embed(
+        title="🟢  Shop is NOW OPEN!",
+        description=(
+            "We are **open** and ready to serve you.\n"
+            "Browse our listings and open a ticket to purchase!\n\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "📅  **Shop Hours**\n\n"
+            f"{_shop_schedule_field()}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━"
+        ),
+        color=0x2ECC71,
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text=f"ArcSellingServer  •  Today is {today_name}  •  All times UTC")
+    return embed
+
+
+def _build_shop_closed_embed() -> discord.Embed:
+    import datetime
+    now = datetime.datetime.utcnow()
+    today_name = now.strftime("%A")
+    # Find tomorrow's name
+    tomorrow_name = (now + datetime.timedelta(days=1)).strftime("%A")
+    embed = discord.Embed(
+        title="🔴  Shop is NOW CLOSED",
+        description=(
+            "We are **closed** right now. Thanks for stopping by!\n"
+            f"We'll be back open at **11:00 AM** tomorrow (**{tomorrow_name}**).\n\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "📅  **Shop Hours**\n\n"
+            f"{_shop_schedule_field()}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━"
+        ),
+        color=0xE74C3C,
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text=f"ArcSellingServer  •  Today is {today_name}  •  All times UTC")
+    return embed
+
+
+def _is_shop_owner(interaction: discord.Interaction) -> bool:
+    if interaction.user.guild_permissions.administrator:   # type: ignore[union-attr]
+        return True
+    member = interaction.guild.get_member(interaction.user.id) if interaction.guild else None
+    if member is None:
+        return False
+    allowed_roles = {SHOP_OWNER_ROLE_ID, 1487773881812127806}   # Shop Owner + staff
+    return any(r.id in allowed_roles or r.name in {"Admin", "Administrator", "Manager", "Moderator"}
+               for r in member.roles)
+
+
+@tree.command(name="openshop", description="Announce the shop is open and show hours (Shop Owner only)")
+@app_commands.default_permissions()
+@app_commands.guilds(discord.Object(id=1487218537796731103))
+async def openshop(interaction: discord.Interaction) -> None:
+    assert interaction.guild is not None
+    if not _is_shop_owner(interaction):
+        await interaction.response.send_message(
+            "You need the **Shop Owner** role to use this command.", ephemeral=True
+        )
+        return
+    embed = _build_shop_open_embed()
+    await interaction.response.send_message(
+        content="🟢 @everyone The shop is **open**! Come check us out.",
+        embed=embed,
+        allowed_mentions=discord.AllowedMentions(everyone=True),
+    )
+
+
+@tree.command(name="closeshop", description="Announce the shop is closed and show hours (Shop Owner only)")
+@app_commands.default_permissions()
+@app_commands.guilds(discord.Object(id=1487218537796731103))
+async def closeshop(interaction: discord.Interaction) -> None:
+    assert interaction.guild is not None
+    if not _is_shop_owner(interaction):
+        await interaction.response.send_message(
+            "You need the **Shop Owner** role to use this command.", ephemeral=True
+        )
+        return
+    embed = _build_shop_closed_embed()
+    await interaction.response.send_message(
+        content="🔴 @everyone The shop is now **closed**. See you next time!",
+        embed=embed,
+        allowed_mentions=discord.AllowedMentions(everyone=True),
+    )
+
+
 @tree.command(name="setafk", description="Set yourself as AFK (Moderator/Manager only)")
 @app_commands.default_permissions()
 @app_commands.describe(reason="Reason for being AFK")
