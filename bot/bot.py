@@ -912,10 +912,15 @@ _TIKTOK_GUILD_CHANNELS: dict[int, int] = {
     1487218537796731103: _TIKTOK_ARC_CHANNEL_ID,           # ArcSellingServer
 }
 
-def _tiktok_notif_channel(guild_id: int | None) -> discord.TextChannel | None:
+def _tiktok_notif_channel(guild: discord.Guild | None) -> discord.TextChannel | None:
     """Return the correct TikTok notification TextChannel for the given guild."""
-    ch_id = _TIKTOK_GUILD_CHANNELS.get(guild_id or 0, TIKTOK_NOTIFICATION_CHANNEL_ID)
-    ch = bot.get_channel(ch_id)
+    if guild is None:
+        return None
+    ch_id = _TIKTOK_GUILD_CHANNELS.get(guild.id, TIKTOK_NOTIFICATION_CHANNEL_ID)
+    print(f"[TikTok] notif channel lookup: guild={guild.id} -> ch_id={ch_id}")
+    ch = guild.get_channel(ch_id)
+    if ch is None:
+        print(f"[TikTok] WARNING: channel {ch_id} not found in guild {guild.id} cache")
     return ch if isinstance(ch, discord.TextChannel) else None
 
 
@@ -4013,7 +4018,7 @@ async def golive(
         return
 
     await interaction.response.defer(ephemeral=True)
-    channel = _tiktok_notif_channel(interaction.guild_id)
+    channel = _tiktok_notif_channel(interaction.guild)
     if channel is None:
         await interaction.followup.send("Could not find the notification channel.", ephemeral=True)
         return
@@ -4097,7 +4102,7 @@ async def golive(
 @_require(administrator=True)
 async def testlivenotif(interaction: discord.Interaction) -> None:
     await interaction.response.defer(ephemeral=True)
-    channel = _tiktok_notif_channel(interaction.guild_id)
+    channel = _tiktok_notif_channel(interaction.guild)
     if channel is None:
         await interaction.followup.send("Could not find the notification channel.", ephemeral=True)
         return
