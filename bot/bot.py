@@ -889,15 +889,21 @@ async def _cache_vanity_invite(guild: discord.Guild) -> None:
 # TikTok live monitor
 # ---------------------------------------------------------------------------
 
-TIKTOK_NOTIFICATION_CHANNEL_ID = 1481284485252255755
+TIKTOK_NOTIFICATION_CHANNEL_ID = 1481284485252255755   # Richie's Syndicate (default fallback)
+_TIKTOK_ARC_CHANNEL_ID        = 1496082681199460422   # ArcSellingServer live-ping channel
 TIKTOK_LIVE_POLL_INTERVAL   = 60    # seconds between live checks
 TIKTOK_VIDEO_POLL_INTERVAL  = 300   # seconds between new-video checks (5 min)
 
+# notify_channels: every channel ID that receives live/video pings for this account
 TIKTOK_ACCOUNTS = [
-    {"unique_id": "@richiesgamingclips", "display": "richiesgamingclips"},
-    {"unique_id": "@elitett__",          "display": "elitett__"},
-    {"unique_id": "@_elitebp_",          "display": "_elitebp_"},
-    {"unique_id": "@richiessyndicate",   "display": "richiessyndicate"},
+    {"unique_id": "@richiesgamingclips", "display": "richiesgamingclips",
+     "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
+    {"unique_id": "@elitett__",          "display": "elitett__",
+     "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
+    {"unique_id": "@_elitebp_",          "display": "_elitebp_",
+     "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
+    {"unique_id": "@richiessyndicate",   "display": "richiessyndicate",
+     "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
 ]
 
 # Tracks which accounts are currently known to be live
@@ -1311,52 +1317,57 @@ async def _tiktok_monitor_loop() -> None:
                 _tiktok_live_state[uid] = True
                 _tiktok_live_state_save(uid, True)
                 try:
-                    if isinstance(channel, discord.TextChannel):
-                        stream_title = ""
-                        viewers = 0
-                        thumbnail_url = ""
-                        if room_info:
-                            stream_title = (room_info.get("title") or "").strip()
-                            viewers = room_info.get("user_count", 0)
-                            # Try cover image first, fall back to avatar
-                            cover = room_info.get("cover") or {}
-                            cover_urls = cover.get("url_list") or []
-                            thumbnail_url = (
-                                cover_urls[0]
-                                if cover_urls
-                                else cover.get("url", "")
-                                or room_info.get("_avatar_url", "")
-                            )
-
-                        profile_url = f"https://www.tiktok.com/{uid}/live"
-                        tiktok_icon = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web_login_static/tiktok/webapp/main/webapp-desktop/8152cef44f4d664f67.png"
-
-                        embed = discord.Embed(
-                            description=(
-                                f"## 🟢  {stream_title or 'Live Now!'}\n"
-                                f"**{display}** is live on TikTok — come watch!\n\n"
-                                f"[**➜ Watch the stream**]({profile_url})"
-                            ),
-                            color=discord.Color.from_rgb(83, 252, 31),
-                            timestamp=discord.utils.utcnow(),
+                    stream_title = ""
+                    viewers = 0
+                    thumbnail_url = ""
+                    if room_info:
+                        stream_title = (room_info.get("title") or "").strip()
+                        viewers = room_info.get("user_count", 0)
+                        cover = room_info.get("cover") or {}
+                        cover_urls = cover.get("url_list") or []
+                        thumbnail_url = (
+                            cover_urls[0]
+                            if cover_urls
+                            else cover.get("url", "")
+                            or room_info.get("_avatar_url", "")
                         )
-                        embed.set_author(
-                            name=f"{display} is live on TikTok!",
-                            url=profile_url,
-                            icon_url=tiktok_icon,
-                        )
-                        if thumbnail_url:
-                            embed.set_image(url=thumbnail_url)
-                        embed.add_field(name="🟢 Status", value="**Live**", inline=True)
-                        if viewers:
-                            embed.add_field(name="👥 Viewers", value=f"**{viewers:,}**", inline=True)
-                        embed.set_footer(text="TikTok Live • Rep Bot", icon_url=tiktok_icon)
 
-                        await channel.send(
-                            content=f"🟢 @everyone Watch **{display}** live on TikTok! → {profile_url}",
-                            embed=embed,
-                            allowed_mentions=discord.AllowedMentions(everyone=True),
-                        )
+                    profile_url = f"https://www.tiktok.com/{uid}/live"
+                    tiktok_icon = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web_login_static/tiktok/webapp/main/webapp-desktop/8152cef44f4d664f67.png"
+
+                    embed = discord.Embed(
+                        description=(
+                            f"## 🟢  {stream_title or 'Live Now!'}\n"
+                            f"**{display}** is live on TikTok — come watch!\n\n"
+                            f"[**➜ Watch the stream**]({profile_url})"
+                        ),
+                        color=discord.Color.from_rgb(83, 252, 31),
+                        timestamp=discord.utils.utcnow(),
+                    )
+                    embed.set_author(
+                        name=f"{display} is live on TikTok!",
+                        url=profile_url,
+                        icon_url=tiktok_icon,
+                    )
+                    if thumbnail_url:
+                        embed.set_image(url=thumbnail_url)
+                    embed.add_field(name="🟢 Status", value="**Live**", inline=True)
+                    if viewers:
+                        embed.add_field(name="👥 Viewers", value=f"**{viewers:,}**", inline=True)
+                    embed.set_footer(text="TikTok Live • Rep Bot", icon_url=tiktok_icon)
+
+                    notify_ids = account.get("notify_channels", [TIKTOK_NOTIFICATION_CHANNEL_ID])
+                    for ch_id in notify_ids:
+                        ch = bot.get_channel(ch_id)
+                        if isinstance(ch, discord.TextChannel):
+                            try:
+                                await ch.send(
+                                    content=f"🟢 @everyone Watch **{display}** live on TikTok! → {profile_url}",
+                                    embed=embed,
+                                    allowed_mentions=discord.AllowedMentions(everyone=True),
+                                )
+                            except Exception as e:
+                                print(f"[TikTok] Failed to send to channel {ch_id} for {uid}: {e}")
                 except Exception as e:
                     print(f"[TikTok] Failed to send notification for {uid}: {e}")
 
@@ -1374,7 +1385,6 @@ async def _tiktok_video_monitor_loop() -> None:
     """Background task: checks for new TikTok uploads and posts notifications."""
     _tiktok_db_init()
     await bot.wait_until_ready()
-    channel = bot.get_channel(TIKTOK_NOTIFICATION_CHANNEL_ID)
 
     # Seed the DB with the current latest video so we don't alert on startup
     for account in TIKTOK_ACCOUNTS:
@@ -1399,8 +1409,6 @@ async def _tiktok_video_monitor_loop() -> None:
 
                 # New video detected
                 _tiktok_db_set(uid, video["id"])
-                if not isinstance(channel, discord.TextChannel):
-                    continue
 
                 tiktok_icon  = "https://sf16-website-login.neutral.ttwstatic.com/obj/tiktok_web_login_static/tiktok/webapp/main/webapp-desktop/8152cef44f4d664f67.png"
                 profile_url  = f"https://www.tiktok.com/{uid}"
@@ -1428,11 +1436,18 @@ async def _tiktok_video_monitor_loop() -> None:
                     icon_url=tiktok_icon,
                 )
 
-                await channel.send(
-                    content=f"🎬 @everyone **{display}** just posted a new TikTok! → {video['url']}",
-                    embed=embed,
-                    allowed_mentions=discord.AllowedMentions(everyone=True),
-                )
+                notify_ids = account.get("notify_channels", [TIKTOK_NOTIFICATION_CHANNEL_ID])
+                for ch_id in notify_ids:
+                    ch = bot.get_channel(ch_id)
+                    if isinstance(ch, discord.TextChannel):
+                        try:
+                            await ch.send(
+                                content=f"🎬 @everyone **{display}** just posted a new TikTok! → {video['url']}",
+                                embed=embed,
+                                allowed_mentions=discord.AllowedMentions(everyone=True),
+                            )
+                        except Exception as e:
+                            print(f"[TikTok Video] Failed to send to channel {ch_id} for {uid}: {e}")
             except Exception:
                 pass  # Never crash the monitor loop
 
