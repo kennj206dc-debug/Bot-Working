@@ -899,7 +899,7 @@ TIKTOK_ACCOUNTS = [
     {"unique_id": "@richiesgamingclips", "display": "richiesgamingclips",
      "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
     {"unique_id": "@elitett__",          "display": "elitett__",
-     "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
+     "notify_channels": [_TIKTOK_ARC_CHANNEL_ID]},
     {"unique_id": "@_elitebp_",          "display": "_elitebp_",
      "notify_channels": [1481284485252255755, _TIKTOK_ARC_CHANNEL_ID]},
     {"unique_id": "@richiessyndicate",   "display": "richiessyndicate",
