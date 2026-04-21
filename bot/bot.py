@@ -7408,6 +7408,9 @@ async def on_ready() -> None:
     # Start auction auto-end monitor
     bot.loop.create_task(_auction_monitor_loop())
 
+    # Start member counter updater
+    bot.loop.create_task(_counter_monitor_loop())
+
     # All guilds to sync slash commands to (primary + any additional servers)
     EXTRA_GUILD_IDS: list[int] = [1487218537796731103]
 
@@ -8130,6 +8133,202 @@ async def music_volume(interaction: discord.Interaction, level: int) -> None:
     if vc and vc.source and isinstance(vc.source, discord.PCMVolumeTransformer):
         vc.source.volume = vol
     await interaction.response.send_message(f"🔊 Volume set to **{level}%**.", ephemeral=True)
+
+
+# ---------------------------------------------------------------------------
+# Member counter channels
+# ---------------------------------------------------------------------------
+
+_COUNTER_TYPES = {
+    "members and bots": "total",
+    "members only":     "members",
+    "bots only":        "bots",
+    "online members":   "online",
+}
+
+def _counter_db_setup() -> None:
+    conn = _get_connection()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS counters (
+                guild_id     INTEGER NOT NULL,
+                channel_id   INTEGER NOT NULL,
+                counter_type TEXT    NOT NULL,
+                PRIMARY KEY (guild_id, channel_id)
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _counter_load_all() -> list[tuple[int, int, str]]:
+    conn = _get_connection()
+    try:
+        return conn.execute(
+            "SELECT guild_id, channel_id, counter_type FROM counters"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def _counter_save(guild_id: int, channel_id: int, counter_type: str) -> None:
+    conn = _get_connection()
+    try:
+        conn.execute(
+            """
+            INSERT INTO counters (guild_id, channel_id, counter_type)
+            VALUES (?, ?, ?)
+            ON CONFLICT(guild_id, channel_id)
+            DO UPDATE SET counter_type = excluded.counter_type
+            """,
+            (guild_id, channel_id, counter_type),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _counter_delete(guild_id: int, channel_id: int) -> None:
+    conn = _get_connection()
+    try:
+        conn.execute(
+            "DELETE FROM counters WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _counter_label(guild: discord.Guild, counter_type: str) -> str:
+    if counter_type == "total":
+        count = guild.member_count or 0
+        return f"👥 Total Members: {count:,}"
+    if counter_type == "members":
+        count = sum(1 for m in guild.members if not m.bot)
+        return f"👤 Members: {count:,}"
+    if counter_type == "bots":
+        count = sum(1 for m in guild.members if m.bot)
+        return f"🤖 Bots: {count:,}"
+    if counter_type == "online":
+        count = sum(
+            1 for m in guild.members
+            if m.status != discord.Status.offline and not m.bot
+        )
+        return f"🟢 Online: {count:,}"
+    return f"👥 Members: {guild.member_count or 0:,}"
+
+
+async def _counter_update_all() -> None:
+    for guild_id, channel_id, counter_type in _counter_load_all():
+        guild = bot.get_guild(guild_id)
+        if guild is None:
+            continue
+        channel = guild.get_channel(channel_id)
+        if channel is None or not isinstance(channel, discord.VoiceChannel):
+            continue
+        new_name = _counter_label(guild, counter_type)
+        if channel.name == new_name:
+            continue
+        try:
+            await channel.edit(name=new_name, reason="Counter update")
+            print(f"[Counter] Updated {channel.name!r} in {guild.name}")
+        except discord.Forbidden:
+            print(f"[Counter] Missing permission to edit channel {channel_id} in {guild.name}")
+        except discord.HTTPException as e:
+            print(f"[Counter] HTTPException updating {channel_id}: {e}")
+
+
+async def _counter_monitor_loop() -> None:
+    await bot.wait_until_ready()
+    _counter_db_setup()
+    while not bot.is_closed():
+        await _counter_update_all()
+        await asyncio.sleep(600)  # update every 10 minutes (Discord rate limit)
+
+
+# /counter command group -------------------------------------------------------
+
+counter_group = app_commands.Group(
+    name="counter",
+    description="Manage member counter channels",
+    guild_ids=[1476769778948509861, 1487218537796731103],
+    default_permissions=discord.Permissions(manage_channels=True),
+)
+
+
+@counter_group.command(name="create", description="Create a new member counter channel")
+@app_commands.describe(
+    counter="What to count",
+    channel="Existing voice channel to use as counter (leave blank to auto-create)",
+)
+@app_commands.choices(counter=[
+    app_commands.Choice(name="members and bots", value="total"),
+    app_commands.Choice(name="members only",     value="members"),
+    app_commands.Choice(name="bots only",         value="bots"),
+    app_commands.Choice(name="online members",    value="online"),
+])
+async def counter_create(
+    interaction: discord.Interaction,
+    counter: app_commands.Choice[str],
+    channel: discord.VoiceChannel | None = None,
+) -> None:
+    assert interaction.guild is not None
+    guild = interaction.guild
+    await interaction.response.defer(ephemeral=True)
+
+    label = _counter_label(guild, counter.value)
+
+    if channel is None:
+        # Create a new locked voice channel so nobody can join it
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(connect=False, view_channel=True)
+        }
+        try:
+            channel = await guild.create_voice_channel(
+                name=label,
+                overwrites=overwrites,
+                reason=f"Counter created by {interaction.user}",
+            )
+        except discord.Forbidden:
+            await interaction.followup.send(
+                "❌ I don't have permission to create voice channels.", ephemeral=True
+            )
+            return
+    else:
+        try:
+            await channel.edit(name=label, reason=f"Counter set up by {interaction.user}")
+        except discord.Forbidden:
+            await interaction.followup.send(
+                "❌ I don't have permission to edit that channel.", ephemeral=True
+            )
+            return
+
+    _counter_save(guild.id, channel.id, counter.value)
+    await interaction.followup.send(
+        f"✅ Counter created! <#{channel.id}> will update every **10 minutes**.",
+        ephemeral=True,
+    )
+
+
+@counter_group.command(name="remove", description="Stop tracking a counter channel")
+@app_commands.describe(channel="The voice channel counter to remove")
+async def counter_remove(
+    interaction: discord.Interaction,
+    channel: discord.VoiceChannel,
+) -> None:
+    assert interaction.guild is not None
+    _counter_delete(interaction.guild.id, channel.id)
+    await interaction.response.send_message(
+        f"✅ Counter for <#{channel.id}> removed. The channel itself was **not** deleted.",
+        ephemeral=True,
+    )
+
+
+tree.add_command(counter_group)
 
 
 # ---------------------------------------------------------------------------
