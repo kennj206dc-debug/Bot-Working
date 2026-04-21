@@ -8136,8 +8136,154 @@ async def music_volume(interaction: discord.Interaction, level: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# ARC Raiders map events  (/arcevents)
+# ARC Raiders patch notes  (/arcpatch)
 # ---------------------------------------------------------------------------
+
+_STEAM_NEWS_URL   = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
+_ARC_APP_ID       = 1808500
+_ARC_HEADER_IMG   = "https://cdn.cloudflare.steamstatic.com/steam/apps/1808500/header.jpg"
+_ARC_THUMB_IMG    = "https://cdn.cloudflare.steamstatic.com/steam/apps/1808500/capsule_sm_120.jpg"
+_ARC_PATCH_COLOR  = 0x00C896   # teal-green (matches PatchBot's ARC Raiders accent)
+
+
+async def _fetch_arc_patch_news(count: int = 15) -> list[dict]:
+    """Fetch official ARC Raiders Steam community announcements."""
+    params = {
+        "appid": _ARC_APP_ID,
+        "count": count,
+        "maxlength": 3000,
+        "format": "json",
+        "feeds": "steam_community_announcements",
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(_STEAM_NEWS_URL, params=params, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                if r.status != 200:
+                    return []
+                data = await r.json()
+                items = data.get("appnews", {}).get("newsitems", [])
+                # Keep only official dev announcements
+                return [i for i in items if i.get("feedname") == "steam_community_announcements"]
+    except Exception as e:
+        print(f"[ArcPatch] fetch error: {e}")
+        return []
+
+
+def _clean_steam_html(text: str, max_len: int = 1100) -> str:
+    """Strip Steam BBCode/HTML and normalize whitespace."""
+    import re, html
+    # BBCode [list] / [*] / [h1] etc.
+    text = re.sub(r'\[h[0-9]\]', '**', text)
+    text = re.sub(r'\[/h[0-9]\]', '**\n', text)
+    text = re.sub(r'\[\*\]', '• ', text)
+    text = re.sub(r'\[list\]', '', text)
+    text = re.sub(r'\[/list\]', '', text)
+    text = re.sub(r'\[b\](.*?)\[/b\]', r'**\1**', text, flags=re.S)
+    text = re.sub(r'\[i\](.*?)\[/i\]', r'*\1*', text, flags=re.S)
+    text = re.sub(r'\[url=[^\]]+\](.*?)\[/url\]', r'\1', text, flags=re.S)
+    text = re.sub(r'\[[^\]]+\]', '', text)          # any remaining BBCode tag
+    # HTML tags
+    text = re.sub(r'<br\s*/?>', '\n', text, flags=re.I)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = html.unescape(text)
+    # Collapse excess blank lines
+    text = re.sub(r'\n{3,}', '\n\n', text).strip()
+    if len(text) > max_len:
+        text = text[:max_len].rsplit('\n', 1)[0] + "\n…"
+    return text
+
+
+def _build_arc_patch_embed(item: dict, index: int, total: int) -> discord.Embed:
+    import datetime
+    title = item.get("title", "ARC Raiders Update")
+    url   = item.get("url", "https://store.steampowered.com/news/app/1808500")
+    author = item.get("author") or "Embark Studios"
+    ts    = datetime.datetime.fromtimestamp(item.get("date", 0))
+    body  = _clean_steam_html(item.get("contents", ""))
+
+    embed = discord.Embed(
+        title=title,
+        url=url,
+        description=body,
+        color=_ARC_PATCH_COLOR,
+        timestamp=ts,
+    )
+    embed.set_author(
+        name="ARC Raiders",
+        icon_url=_ARC_THUMB_IMG,
+        url="https://store.steampowered.com/app/1808500/ARC_Raiders/",
+    )
+    embed.set_image(url=_ARC_HEADER_IMG)
+    embed.set_footer(text=f"by {author}  •  {index+1} / {total}  •  Steam Community Announcements")
+    return embed
+
+
+class _ArcPatchView(discord.ui.View):
+    def __init__(self, items: list[dict], index: int = 0) -> None:
+        super().__init__(timeout=180)
+        self.items  = items
+        self.index  = index
+        self._sync_buttons()
+        self.add_item(discord.ui.Button(
+            label="View on Steam",
+            url=items[index].get("url", "https://store.steampowered.com/news/app/1808500"),
+            style=discord.ButtonStyle.link,
+            emoji="🔗",
+            row=1,
+        ))
+
+    def _sync_buttons(self) -> None:
+        for child in list(self.children):
+            if isinstance(child, discord.ui.Button) and child.custom_id in ("arc_prev", "arc_next"):
+                self.remove_item(child)
+
+    def _rebuild_link(self) -> None:
+        for child in list(self.children):
+            if isinstance(child, discord.ui.Button) and child.url:
+                self.remove_item(child)
+        self.add_item(discord.ui.Button(
+            label="View on Steam",
+            url=self.items[self.index].get("url", "https://store.steampowered.com/news/app/1808500"),
+            style=discord.ButtonStyle.link,
+            emoji="🔗",
+            row=1,
+        ))
+
+    @discord.ui.button(label="◀ Previous", style=discord.ButtonStyle.secondary,
+                       custom_id="arc_prev", row=0)
+    async def prev_patch(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.index > 0:
+            self.index -= 1
+        self._rebuild_link()
+        embed = _build_arc_patch_embed(self.items[self.index], self.index, len(self.items))
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary,
+                       custom_id="arc_next", row=0)
+    async def next_patch(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.index < len(self.items) - 1:
+            self.index += 1
+        self._rebuild_link()
+        embed = _build_arc_patch_embed(self.items[self.index], self.index, len(self.items))
+        await interaction.response.edit_message(embed=embed, view=self)
+
+
+@tree.command(name="arcpatch", description="Show the latest ARC Raiders patch notes")
+@app_commands.guilds(
+    discord.Object(id=1476769778948509861),
+    discord.Object(id=1487218537796731103),
+)
+async def arc_patch(interaction: discord.Interaction) -> None:
+    await interaction.response.defer()
+    items = await _fetch_arc_patch_news()
+    if not items:
+        await interaction.followup.send(
+            "❌ Could not fetch patch notes from Steam right now. Try again shortly.", ephemeral=True
+        )
+        return
+    embed = _build_arc_patch_embed(items[0], 0, len(items))
+    await interaction.followup.send(embed=embed, view=_ArcPatchView(items, 0))
+
 
 _ARC_API = "https://arctracker.io/api/map-events"
 _ARC_SITE = "https://arctracker.io/en/map-events"
