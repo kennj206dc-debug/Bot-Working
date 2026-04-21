@@ -32,9 +32,9 @@ REP_COOLDOWN_SECONDS = 86400  # 24 hours
 # ---------------------------------------------------------------------------
 # XP / Leveling configuration
 # ---------------------------------------------------------------------------
-XP_PER_MESSAGE = 1
-XP_PER_REACTION = 10
-XP_COOLDOWN_SECONDS = 3  # anti-spam: min seconds between XP-earning messages
+XP_PER_MESSAGE = 20
+XP_PER_REACTION = 25
+XP_COOLDOWN_SECONDS = 60  # anti-spam: min seconds between XP-earning messages
 
 # Channels where XP is earned
 XP_CHANNELS = {
@@ -5050,6 +5050,7 @@ async def on_message(message: discord.Message) -> None:
     )
 
     if leveled_up:
+        print(f"[XP] {message.author} leveled up to {new_level} in guild {message.guild.id} (msg xp)")
         channel = message.guild.get_channel(LEVEL_UP_CHANNEL_ID)
         if channel and isinstance(channel, discord.TextChannel):
             # Build checkrep-style level-up embed with tier info
@@ -5144,6 +5145,7 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
     )
 
     if leveled_up:
+        print(f"[XP] {message.author} leveled up to {new_level} in guild {payload.guild_id} (reaction xp)")
         level_channel = guild.get_channel(LEVEL_UP_CHANNEL_ID)
         if level_channel and isinstance(level_channel, discord.TextChannel):
             # Build checkrep-style level-up embed with tier info
